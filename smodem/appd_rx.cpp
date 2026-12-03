@@ -1,0 +1,1947 @@
+// appd_rx.cpp : synchronise to an Appendix D waveform and decode one block.
+//
+// Input is the receiver's RRC output at the rate plan's samples per symbol
+// (the output of rx_pre_samples).  The processor correlates the known Fixed section to find the
+// symbol timing and carrier phase, reads the Count and Waveform ID of the preamble,
+// then demodulates every data frame using the mini-probe that precedes it as a
+// one-tap channel estimate.  It is deliberately an offline processor: the caller
+// collects a burst and hands it over, which keeps synchronisation, demodulation and
+// decoding testable without a streaming state machine.
+#include "stdafx.h"
+#include <stdint.h>
+#include <math.h>
+#include <vector>
+#include "mdefs.h"
+#include "tables.h"
+
+extern uint16_t scram_tab[SCRAM_SEQ_N];
+
+void (*appd_llr_hook)(const FLT *llr, int len) = 0;
+void (*appd_z_hook)(fcmplx z) = 0;
+fcmplx (*appd_oracle_hook)(int frame, int u) = 0;
+
+static int  m_bw, m_wn, m_ilen, m_ck;
+static int  m_L, m_K, m_U, m_frames, m_n, m_depth;
+static int  m_P;   // configured number of prepended super-frames
+static bool m_valid;
+static int  m_sps = 2;   // samples per symbol in the supplied stream
+// Diagnostic: per-position EVM against the oracle symbols (APPDRX_ERRSTAT).
+static double g_evm_s[8];
+static long   g_evm_c[8];
+
+// The receive chain's RRC output is at the rate plan's sps (2 or 5), not a fixed 2.
+void appd_rx_set_sps(int sps)
+{
+	if (sps >= 1 && sps <= 32) m_sps = sps;
+}
+
+int appd_rx_get_sps(void) { return m_sps; }
+
+static fcmplx cmul(const fcmplx &a, const fcmplx &b)
+{
+	fcmplx r;
+	r.re = a.re * b.re - a.im * b.im;
+	r.im = a.re * b.im + a.im * b.re;
+	return r;
+}
+
+static fcmplx cconj(const fcmplx &a)
+{
+	fcmplx r;
+	r.re = a.re;
+	r.im = -a.im;
+	return r;
+}
+
+void appd_rx_init(MConfig cfg)
+{
+	m_bw = cfg.bw;
+	m_P  = cfg.m;
+	m_wn = cfg.wn;
+	m_ilen = cfg.ilen;
+	m_ck = cfg.ck;
+	m_L = winpre[m_bw];
+	m_K = ksym[m_bw][m_wn];
+	m_U = usym[m_bw][m_wn];
+	m_frames = iinfo[m_bw][m_wn][m_ilen].n_frames;
+	m_n = iinfo[m_bw][m_wn][m_ilen].n_in_bits;
+	m_depth = iinfo[m_bw][m_wn][m_ilen].n_bits;
+	m_valid = (m_L > 0 && m_n > 0 && m_depth > 0 &&
+	           (m_wn == WN_0 || (m_K > 0 && m_U > 0 && m_frames > 0)));
+}
+
+// Correlate L received chips with the four Walsh patterns and the PN sequence.
+static int channel_dibit(const fcmplx *r, int L, const uint8_t *pn, int pn_start)
+{
+	int best = 0;
+	float bm = -1.0f;
+	for (int d = 0; d < 4; d++) {
+		float ar = 0, ai = 0;
+		for (int i = 0; i < L; i++) {
+			int idx = (dibit_walsh[d][i % 4] + pn[(pn_start + i) % 256]) % 8;
+			const fcmplx &e = symbol_map_8psk[idx];
+			ar += r[i].re * e.re + r[i].im * e.im;
+			ai += r[i].im * e.re - r[i].re * e.im;
+		}
+		float m = ar * ar + ai * ai;
+		if (m > bm) { bm = m; best = d; }
+	}
+	return best;
+}
+
+// Cubic Lagrange interpolation at a fractional sample index.  The symbol rate is
+// two samples per symbol, so the wanted instant generally falls between samples.
+static fcmplx interp(const fcmplx *s, int len, float idx)
+{
+	int k = (int)floorf(idx);
+	float t = idx - (float)k;
+	if (k < 1) k = 1;
+	if (k + 2 >= len) k = len - 3;
+	if (k < 1) return s[0];
+	const fcmplx &a = s[k - 1], &b = s[k], &c = s[k + 1], &d = s[k + 2];
+	float w0 = -t * (t - 1) * (t - 2) / 6.0f;
+	float w1 = (t + 1) * (t - 1) * (t - 2) / 2.0f;
+	float w2 = -(t + 1) * t * (t - 2) / 2.0f;
+	float w3 = (t + 1) * t * (t - 1) / 6.0f;
+	fcmplx r;
+	r.re = w0 * a.re + w1 * b.re + w2 * c.re + w3 * d.re;
+	r.im = w0 * a.im + w1 * b.im + w2 * c.im + w3 * d.im;
+	return r;
+}
+
+static int nearest(const fcmplx &s, const fcmplx *map, int n)
+{
+	int best = 0;
+	float bd = 1e30f;
+	for (int i = 0; i < n; i++) {
+		float dr = s.re - map[i].re, di = s.im - map[i].im;
+		float d = dr * dr + di * di;
+		if (d < bd) { bd = d; best = i; }
+	}
+	return best;
+}
+
+// ---- channel estimation and decision-feedback equalisation -----------------
+
+#define EQ_MAX_TAPS 32
+
+static fcmplx c_sub(const fcmplx &a, const fcmplx &b)
+{
+	fcmplx r;
+	r.re = a.re - b.re;
+	r.im = a.im - b.im;
+	return r;
+}
+
+static fcmplx c_div(const fcmplx &a, const fcmplx &b)
+{
+	float d = b.re * b.re + b.im * b.im;
+	fcmplx r;
+	if (d <= 0) { r.re = r.im = 0; return r; }
+	r.re = (a.re * b.re + a.im * b.im) / d;
+	r.im = (a.im * b.re - a.re * b.im) / d;
+	return r;
+}
+
+// Solve A x = b (n x n, complex) by Gaussian elimination with partial pivoting.
+// A and b are destroyed; the solution is returned in b.
+static bool c_solve(fcmplx *A, fcmplx *b, int n)
+{
+	for (int c = 0; c < n; c++) {
+		int piv = c;
+		float best = -1.0f;
+		for (int r = c; r < n; r++) {
+			float m = A[r * n + c].re * A[r * n + c].re + A[r * n + c].im * A[r * n + c].im;
+			if (m > best) { best = m; piv = r; }
+		}
+		if (best <= 1e-24f) return false;
+		if (piv != c) {
+			for (int k = 0; k < n; k++) {
+				fcmplx t = A[c * n + k]; A[c * n + k] = A[piv * n + k]; A[piv * n + k] = t;
+			}
+			fcmplx t = b[c]; b[c] = b[piv]; b[piv] = t;
+		}
+		const fcmplx d = A[c * n + c];
+		for (int r = c + 1; r < n; r++) {
+			fcmplx f = c_div(A[r * n + c], d);
+			if (f.re == 0 && f.im == 0) continue;
+			for (int k = c; k < n; k++)
+				A[r * n + k] = c_sub(A[r * n + k], cmul(f, A[c * n + k]));
+			b[r] = c_sub(b[r], cmul(f, b[c]));
+		}
+	}
+	for (int r = n - 1; r >= 0; r--) {
+		fcmplx s = b[r];
+		for (int k = r + 1; k < n; k++) s = c_sub(s, cmul(A[r * n + k], b[k]));
+		b[r] = c_div(s, A[r * n + r]);
+	}
+	return true;
+}
+
+// CIR length in symbols for a bandwidth: the 2 ms F.1487 mid-latitude disturbed delay
+// spread plus about two symbols for the pulse tail and the channel simulator's
+// fractional-delay interpolator.  Longer windows fit noise without capturing more
+// channel (measurably worse: 3 kHz L=12 costs about twice the errors of L=8).  The
+// Table D-LXV static profiles reach 4.5 ms and need a longer window via APPDRX_EQL.
+static int eq_cir_len(int bw)
+{
+	int L = (int)ceil(0.0020 * sr_off[bw][0] - 1e-9) + 2;
+	if (L < 8) L = 8;
+	if (L > 20) L = 20;
+	return L;
+}
+
+// Least-squares CIR estimate from the known mini-probe.  Rows 0..L-2 of the probe
+// carry the tail of the previous data block, so only n >= L-1 is used.  sig2 is the
+// residual noise variance at the probe samples (same units as the data samples).
+static bool eq_est_cir(const fcmplx *y, const fcmplx *p, int K, int L, fcmplx *h, float *sig2)
+{
+	if (L < 1 || L > EQ_MAX_TAPS || L > K / 2) return false;
+	fcmplx G[EQ_MAX_TAPS * EQ_MAX_TAPS], b[EQ_MAX_TAPS];
+	for (int i = 0; i < L; i++) {
+		b[i].re = b[i].im = 0;
+		for (int j = 0; j < L; j++) G[i * L + j].re = G[i * L + j].im = 0;
+	}
+	int rows = 0;
+	for (int n = L - 1; n < K; n++) {
+		rows++;
+		for (int i = 0; i < L; i++) {
+			const fcmplx pi = p[n - i];
+			for (int j = 0; j < L; j++) {
+				const fcmplx pj = p[n - j];
+				G[i * L + j].re += pi.re * pj.re + pi.im * pj.im;
+				G[i * L + j].im += pi.re * pj.im - pi.im * pj.re;
+			}
+			b[i].re += pi.re * y[n].re + pi.im * y[n].im;
+			b[i].im += pi.re * y[n].im - pi.im * y[n].re;
+		}
+	}
+	if (rows < L + 2) return false;
+	float tr = 0;
+	for (int i = 0; i < L; i++) tr += G[i * L + i].re;
+	if (tr <= 0) return false;
+	for (int i = 0; i < L; i++) G[i * L + i].re += 1e-5f * tr / (float)L;
+	if (!c_solve(G, b, L)) return false;
+	for (int i = 0; i < L; i++) h[i] = b[i];
+
+	double e = 0;
+	int cnt = 0;
+	for (int n = L - 1; n < K; n++) {
+		fcmplx acc = {0, 0};
+		for (int l = 0; l < L; l++) {
+			acc.re += h[l].re * p[n - l].re - h[l].im * p[n - l].im;
+			acc.im += h[l].re * p[n - l].im + h[l].im * p[n - l].re;
+		}
+		float dr = y[n].re - acc.re, di = y[n].im - acc.im;
+		e += (double)dr * dr + (double)di * di;
+		cnt++;
+	}
+	*sig2 = cnt > L ? (float)(e / (cnt - L)) : 0.0f;
+	return true;
+}
+
+// Zero the CIR taps that sit below the estimation noise floor: they are noise, and
+// inverting them only amplifies noise.  rows is the number of probe samples the
+// estimate used.
+static void eq_threshold_cir(fcmplx *h, int L, float sig2, int rows, float thr)
+{
+	if (thr <= 0 || rows <= 0) return;
+	float nh = sqrtf(sig2 / (float)rows);
+	for (int l = 0; l < L; l++) {
+		float m = sqrtf(h[l].re * h[l].re + h[l].im * h[l].im);
+		if (m < thr * nh) { h[l].re = 0; h[l].im = 0; }
+	}
+}
+
+// DFE coefficients from the estimated CIR: a finite-length MMSE feedforward filter
+// followed by an exact post-cursor canceller.
+//   z[u] = sum_j conj(w[j]) r[u-j] - sum_k conj(bb[k]) d[u-1-k]
+// The feedforward is the MMSE linear equaliser for the current symbol; the feedback
+// taps are the post-cursor taps of the w*h cascade, so the cancellation is exact for
+// the estimated channel.  This is numerically well conditioned (R_rr + sig2 I), unlike
+// the joint MMSE-DFE normal equations, which are ill conditioned when the CIR has
+// near-zero taps.
+static void eq_dfe_design(const fcmplx *h, int L, float sig2, int Nf, int Nb,
+                          fcmplx *w, fcmplx *bb)
+{
+	fcmplx A[EQ_MAX_TAPS * EQ_MAX_TAPS], rhs[EQ_MAX_TAPS];
+	for (int j = 0; j < Nf; j++) {
+		for (int j2 = 0; j2 < Nf; j2++) {
+			fcmplx a = {0, 0};
+			int m = j - j2;
+			for (int l = 0; l < L; l++) {
+				int k = l - m;
+				if (k < 0 || k >= L) continue;
+				a.re += h[l].re * h[k].re + h[l].im * h[k].im;
+				a.im += h[l].im * h[k].re - h[l].re * h[k].im;
+			}
+			A[j * Nf + j2] = a;
+		}
+		A[j * Nf + j].re += sig2;
+	}
+	float tr = 0;
+	for (int j = 0; j < Nf; j++) tr += A[j * Nf + j].re;
+	if (tr <= 0) {
+		for (int j = 0; j < Nf; j++) { w[j].re = w[j].im = 0; }
+		w[0].re = 1.0f;
+		for (int k = 0; k < Nb; k++) bb[k].re = bb[k].im = 0;
+		return;
+	}
+	for (int j = 0; j < Nf; j++) A[j * Nf + j].re += 1e-6f * tr / (float)Nf;
+	for (int j = 0; j < Nf; j++) rhs[j].re = rhs[j].im = 0;
+	rhs[0] = h[0];
+	if (!c_solve(A, rhs, Nf)) {
+		for (int j = 0; j < Nf; j++) { w[j].re = w[j].im = 0; }
+		w[0].re = 1.0f;
+		for (int k = 0; k < Nb; k++) bb[k].re = bb[k].im = 0;
+		return;
+	}
+	for (int j = 0; j < Nf; j++) w[j] = rhs[j];
+
+	// Normalise the cascade so the wanted symbol arrives with unit gain and zero
+	// phase; the slicer needs the unbiased scale, not the MSE-optimal one.
+	{
+		fcmplx c0 = {0, 0};
+		c0.re = w[0].re * h[0].re + w[0].im * h[0].im;
+		c0.im = w[0].re * h[0].im - w[0].im * h[0].re;
+		float m2 = c0.re * c0.re + c0.im * c0.im;
+		if (m2 > 1e-20f) {
+			fcmplx inv;
+			inv.re = c0.re / m2;
+			inv.im = -c0.im / m2;
+			for (int j = 0; j < Nf; j++)
+				w[j] = cmul(w[j], inv);
+		}
+	}
+
+	// Post-cursor taps of the w*h cascade: c[m] = sum_j conj(w[j]) h[m-j].
+	for (int k = 0; k < Nb; k++) {
+		int m = 1 + k;
+		fcmplx c = {0, 0};
+		for (int j = 0; j < Nf; j++) {
+			int idx = m - j;
+			if (idx < 0 || idx >= L) continue;
+			c.re += w[j].re * h[idx].re + w[j].im * h[idx].im;
+			c.im += w[j].re * h[idx].im - w[j].im * h[idx].re;
+		}
+		bb[k] = c;
+	}
+}
+
+// Banded Hermitian LDL^H solve of a normal-equation system assembled by the block
+// solvers: G[i*L + d] is the lower-band entry G[i][i-d] (d = 0..L-1) and b the
+// right-hand side.  The solution is returned in b.
+static bool eq_banded_solve(std::vector<fcmplx> &G, std::vector<fcmplx> &Lm,
+                            std::vector<double> &D, std::vector<fcmplx> &b,
+                            int N, int L)
+{
+	for (int j = 0; j < N; j++) {
+		double d = G[(size_t)j * L].re;
+		for (int k = (j - L + 1 > 0 ? j - L + 1 : 0); k < j; k++) {
+			fcmplx ljk = Lm[(size_t)j * L + (j - k)];
+			d -= D[(size_t)k] * ((double)ljk.re * ljk.re + (double)ljk.im * ljk.im);
+		}
+		if (d <= 1e-12) return false;
+		D[(size_t)j] = d;
+		for (int i = j + 1; i < N && i - j < L; i++) {
+			fcmplx a = G[(size_t)i * L + (i - j)];
+			for (int k = (i - L + 1 > 0 ? i - L + 1 : 0); k < j; k++) {
+				fcmplx lik = Lm[(size_t)i * L + (i - k)];
+				fcmplx ljk = Lm[(size_t)j * L + (j - k)];
+				fcmplx t;
+				t.re = lik.re * ljk.re + lik.im * ljk.im;
+				t.im = lik.im * ljk.re - lik.re * ljk.im;
+				a.re -= (float)(D[(size_t)k] * t.re);
+				a.im -= (float)(D[(size_t)k] * t.im);
+			}
+			a.re /= (float)d;
+			a.im /= (float)d;
+			Lm[(size_t)i * L + (i - j)] = a;
+		}
+	}
+	// L u = b, then v = D^-1 u (the division must not feed the forward pass)
+	for (int i = 0; i < N; i++) {
+		fcmplx a = b[(size_t)i];
+		for (int k = (i - L + 1 > 0 ? i - L + 1 : 0); k < i; k++) {
+			fcmplx lik = Lm[(size_t)i * L + (i - k)];
+			a.re -= lik.re * b[(size_t)k].re - lik.im * b[(size_t)k].im;
+			a.im -= lik.re * b[(size_t)k].im + lik.im * b[(size_t)k].re;
+		}
+		b[(size_t)i] = a;
+	}
+	for (int i = 0; i < N; i++) {
+		b[(size_t)i].re /= (float)D[(size_t)i];
+		b[(size_t)i].im /= (float)D[(size_t)i];
+	}
+	// L^H s = u
+	for (int i = N - 1; i >= 0; i--) {
+		fcmplx a = b[(size_t)i];
+		for (int k = i + 1; k < N && k - i < L; k++) {
+			fcmplx lki = Lm[(size_t)k * L + (k - i)];
+			a.re -= lki.re * b[(size_t)k].re + lki.im * b[(size_t)k].im;
+			a.im -= lki.re * b[(size_t)k].im - lki.im * b[(size_t)k].re;
+		}
+		b[(size_t)i] = a;
+	}
+	return true;
+}
+
+// Diagonal of A^{-1} for the banded Hermitian matrix whose LDL^H factor
+// eq_banded_solve produced.  Lm holds the unit-lower band (L[k][j] at k*L + k-j) and D
+// the diagonal.  Takahashi's recurrence walks the columns from the right and needs only
+// the band of the inverse, so this is O(N L^2).
+static void eq_banded_inv_diag(const std::vector<fcmplx> &Lm, const std::vector<double> &D,
+                               int N, int L, std::vector<double> &diag)
+{
+	// scol[i*L + d] = S[i][i-d], the lower band of column i.
+	std::vector<double> sr((size_t)N * L, 0.0), si((size_t)N * L, 0.0);
+	diag.assign((size_t)N, 0.0);
+	for (int i = N - 1; i >= 0; i--) {
+		double v = 1.0 / D[(size_t)i];
+		for (int k = i + 1; k < N && k - i < L; k++) {
+			const fcmplx &l = Lm[(size_t)k * L + (k - i)];
+			const double qr = sr[(size_t)k * L + (k - i)];
+			const double qi = si[(size_t)k * L + (k - i)];
+			// Re(conj(L[k][i]) * conj(S[k][i])); S[k][i] = scol[k][k-i].
+			v -= (double)l.re * qr - (double)l.im * qi;
+		}
+		sr[(size_t)i * L] = v;
+		si[(size_t)i * L] = 0.0;
+		diag[(size_t)i] = v;
+		for (int j = i - 1; j >= 0 && i - j < L; j--) {
+			double tr = 0.0, ti = 0.0;
+			for (int k = j + 1; k < N && k - j < L; k++) {
+				const fcmplx &l = Lm[(size_t)k * L + (k - j)];
+				double qr, qi;
+				if (k == i) { qr = sr[(size_t)i * L]; qi = si[(size_t)i * L]; }
+				else if (k < i) { qr = sr[(size_t)i * L + (i - k)]; qi = si[(size_t)i * L + (i - k)]; }
+				else { qr = sr[(size_t)k * L + (k - i)]; qi = -si[(size_t)k * L + (k - i)]; }
+				tr += (double)l.re * qr + (double)l.im * qi;
+				ti += (double)l.re * qi - (double)l.im * qr;
+			}
+			sr[(size_t)i * L + (i - j)] = -tr;
+			si[(size_t)i * L + (i - j)] = -ti;
+		}
+	}
+}
+
+// Block least-squares solve of the data symbols from the estimated CIR.
+//
+//   min_s || H s - y ||^2 + sigma2 || s ||^2 ,  H[m][j] = h[m-j]
+//
+// y holds the received samples of the block (plus up to L-1 samples of the next
+// known probe, if the caller supplies them); the contributions of the preceding and
+// following known probes must already be subtracted.  The normal matrix is Hermitian
+// banded (bandwidth L-1), so this is the QR-equivalent Cholesky solve of the augmented
+// system in O(N L^2), without decision feedback and without error propagation.
+bool appd_eq_block_solve(const fcmplx *y, int M, const fcmplx *h, int L, float sigma2,
+                           fcmplx *s, int N, const fcmplx *prior = 0, float lambda = 0.0f,
+                           const float *lam_i = 0, double *var = 0)
+{
+	if (N <= 0 || L <= 0 || L > EQ_MAX_TAPS || M < N) return false;
+	double hn = 0;
+	for (int l = 0; l < L; l++) hn += (double)h[l].re * h[l].re + (double)h[l].im * h[l].im;
+	if (hn <= 0) return false;
+	hn = sqrt(hn);
+
+	// G[i][d] = sum_a conj(h[a]) h[a+d], a = 0..min(L-1-d, M-1-i): the count shrinks
+	// for the last rows when the observation is shorter than N+L-1.
+	std::vector<fcmplx> G((size_t)N * L, fcmplx{0, 0});
+	std::vector<fcmplx> Lm((size_t)N * L, fcmplx{0, 0});
+	std::vector<double> D((size_t)N, 0.0);
+	std::vector<fcmplx> b((size_t)N);
+
+	for (int i = 0; i < N; i++) {
+		int amax = M - 1 - i;
+		if (amax > L - 1) amax = L - 1;
+		for (int d = 0; d <= (i < L - 1 ? i : L - 1); d++) {
+			fcmplx a = {0, 0};
+			for (int k = 0; k <= amax - d && k + d < L; k++) {
+				a.re += ((double)h[k].re * h[k + d].re + (double)h[k].im * h[k + d].im);
+				a.im += ((double)h[k].re * h[k + d].im - (double)h[k].im * h[k + d].re);
+			}
+			G[(size_t)i * L + d] = a;
+		}
+		for (int l = 0; l < L && i + l < M; l++) {
+			b[(size_t)i].re += h[l].re * y[i + l].re + h[l].im * y[i + l].im;
+			b[(size_t)i].im += h[l].re * y[i + l].im - h[l].im * y[i + l].re;
+		}
+		if (prior) {
+			const float l = lam_i ? lam_i[i] : lambda;
+			if (l > 0) {
+				b[(size_t)i].re += l * prior[i].re;
+				b[(size_t)i].im += l * prior[i].im;
+			}
+		}
+	}
+	// Normalise so the matrix entries are O(1); the solution is unchanged.
+	{
+		const float inv = (float)(1.0 / (hn * hn));
+		for (int i = 0; i < N; i++) {
+			for (int d = 0; d < L; d++) {
+				G[(size_t)i * L + d].re *= inv;
+				G[(size_t)i * L + d].im *= inv;
+			}
+			G[(size_t)i * L].re += (sigma2 + (prior ? (lam_i ? lam_i[i] : lambda) : 0.0f)) * inv;
+			b[(size_t)i].re *= inv;
+			b[(size_t)i].im *= inv;
+		}
+	}
+
+	if (!eq_banded_solve(G, Lm, D, b, N, L)) return false;
+	for (int i = 0; i < N; i++) s[i] = b[(size_t)i];
+	if (var) {
+		std::vector<double> dg;
+		eq_banded_inv_diag(Lm, D, N, L, dg);
+		for (int i = 0; i < N; i++) var[i] = dg[(size_t)i] * sigma2 / (hn * hn);
+	}
+	return true;
+}
+
+// Block least-squares solve for a channel that changes across the block.
+//
+// hm is row-major M x L: row m is the CIR seen by received sample m, so the model is
+//   y[m] = sum_l hm[m][l] s[m-l].
+// The normal matrix is still Hermitian and banded (bandwidth L-1) but no longer
+// Toeplitz: the entry at row i, offset d is the sum of conj(hm[m][m-i]) hm[m][m-i-d]
+// over the samples m that see both symbols.
+bool appd_eq_block_solve_tv(const fcmplx *y, int M, const fcmplx *hm, int L, float sigma2,
+                            fcmplx *s, int N, const fcmplx *prior = 0, float lambda = 0.0f,
+                            const float *lam_i = 0, double *var = 0)
+{
+	if (N <= 0 || L <= 0 || L > EQ_MAX_TAPS || M < N) return false;
+	double en = 0;
+	for (int m = 0; m < M; m++)
+		for (int l = 0; l < L; l++) {
+			const fcmplx &c = hm[(size_t)m * L + l];
+			en += (double)c.re * c.re + (double)c.im * c.im;
+		}
+	en /= (double)M;
+	if (en <= 0) return false;
+
+	std::vector<fcmplx> G((size_t)N * L, fcmplx{0, 0});
+	std::vector<fcmplx> Lm((size_t)N * L, fcmplx{0, 0});
+	std::vector<double> D((size_t)N, 0.0);
+	std::vector<fcmplx> b((size_t)N);
+
+	for (int i = 0; i < N; i++) {
+		int amax = M - 1 - i;
+		if (amax > L - 1) amax = L - 1;
+		for (int d = 0; d <= (i < L - 1 ? i : L - 1); d++) {
+			fcmplx a = {0, 0};
+			for (int k = 0; k <= amax - d; k++) {
+				const fcmplx &p = hm[(size_t)(i + k) * L + k];
+				const fcmplx &q = hm[(size_t)(i + k) * L + k + d];
+				a.re += p.re * q.re + p.im * q.im;
+				a.im += p.re * q.im - p.im * q.re;
+			}
+			G[(size_t)i * L + d] = a;
+		}
+		for (int a = 0; a < L && i + a < M; a++) {
+			const fcmplx &p = hm[(size_t)(i + a) * L + a];
+			b[(size_t)i].re += p.re * y[i + a].re + p.im * y[i + a].im;
+			b[(size_t)i].im += p.re * y[i + a].im - p.im * y[i + a].re;
+		}
+		if (prior) {
+			const float l = lam_i ? lam_i[i] : lambda;
+			if (l > 0) {
+				b[(size_t)i].re += l * prior[i].re;
+				b[(size_t)i].im += l * prior[i].im;
+			}
+		}
+	}
+	const float inv = (float)(1.0 / en);
+	for (int i = 0; i < N; i++) {
+		for (int d = 0; d < L; d++) {
+			G[(size_t)i * L + d].re *= inv;
+			G[(size_t)i * L + d].im *= inv;
+		}
+		G[(size_t)i * L].re += (sigma2 + (prior ? (lam_i ? lam_i[i] : lambda) : 0.0f)) * inv;
+		b[(size_t)i].re *= inv;
+		b[(size_t)i].im *= inv;
+	}
+	if (!eq_banded_solve(G, Lm, D, b, N, L)) return false;
+	for (int i = 0; i < N; i++) s[i] = b[(size_t)i];
+	if (var) {
+		std::vector<double> dg;
+		eq_banded_inv_diag(Lm, D, N, L, dg);
+		for (int i = 0; i < N; i++) var[i] = dg[(size_t)i] * sigma2 / en;
+	}
+	return true;
+}
+
+// Nearest transmitted constellation point for a mode, including the scrambler
+// offset, so the decision can be fed back through the equaliser.
+static fcmplx eq_decide(const fcmplx &z, int wn, int pn)
+{
+	const int nbits = symsz[wn];
+	const int points = 1 << nbits;
+	if (mode[wn] == M_16QAM || mode[wn] == M_32QAM ||
+	    mode[wn] == M_64QAM || mode[wn] == M_256QAM) {
+		const fcmplx *map = symbol_map_16qam;
+		switch (mode[wn]) {
+		case M_32QAM:  map = symbol_map_32qam;  break;
+		case M_64QAM:  map = symbol_map_64qam;  break;
+		case M_256QAM: map = symbol_map_256qam; break;
+		default: break;
+		}
+		return map[nearest(z, map, points)];
+	}
+	const uint8_t *tab = trans_8psk;
+	if (mode[wn] == M_BPSK) tab = trans_bpsk;
+	else if (mode[wn] == M_QPSK) tab = trans_qpsk;
+	fcmplx best = symbol_map_8psk[(tab[0] + pn) & 7];
+	float bd = 1e30f;
+	for (int v = 0; v < points; v++) {
+		const fcmplx &e = symbol_map_8psk[(tab[v] + pn) & 7];
+		float dr = z.re - e.re, di = z.im - e.im;
+		float d = dr * dr + di * di;
+		if (d < bd) { bd = d; best = e; }
+	}
+	return best;
+}
+
+// Soft demodulation of one received symbol.  For PSK the valid transmitted
+// points are the transcoded symbol numbers plus the scrambling offset; for QAM
+// they are the constellation points whose scrambled index XORs back to the data
+// value.  The LLR for a bit is the difference of the minimum squared distances of
+// the points carrying 0 and 1, which is the max-log soft value the Viterbi
+// decoder wants.  Choosing among the *valid* points also handles the case where
+// the nearest 8PSK point is not a point the mode can transmit.
+static void demod_soft(const fcmplx &z, int wn, int pn, std::vector<FLT> &llr)
+{
+	const int nbits = symsz[wn];
+	const int points = 1 << nbits;
+	FLT d0[8], d1[8];
+	for (int j = 0; j < nbits; j++) { d0[j] = 1e30f; d1[j] = 1e30f; }
+
+	const bool qam = (mode[wn] == M_16QAM || mode[wn] == M_32QAM ||
+	                  mode[wn] == M_64QAM || mode[wn] == M_256QAM);
+
+	if (qam) {
+		const fcmplx *map = symbol_map_16qam;
+		switch (mode[wn]) {
+		case M_32QAM:  map = symbol_map_32qam;  break;
+		case M_64QAM:  map = symbol_map_64qam;  break;
+		case M_256QAM: map = symbol_map_256qam; break;
+		default: break;
+		}
+		for (int v = 0; v < points; v++) {
+			FLT dr = z.re - map[v].re, di = z.im - map[v].im;
+			FLT d = dr * dr + di * di;
+			int data = v ^ pn;
+			for (int j = 0; j < nbits; j++)
+				if ((data >> (nbits - 1 - j)) & 1) { if (d < d1[j]) d1[j] = d; }
+				else { if (d < d0[j]) d0[j] = d; }
+		}
+	} else {
+		const uint8_t *tab = trans_8psk;
+		if (mode[wn] == M_BPSK) tab = trans_bpsk;
+		else if (mode[wn] == M_QPSK) tab = trans_qpsk;
+		for (int v = 0; v < points; v++) {
+			int idx = (tab[v] + pn) & 7;
+			FLT dr = z.re - symbol_map_8psk[idx].re, di = z.im - symbol_map_8psk[idx].im;
+			FLT d = dr * dr + di * di;
+			for (int j = 0; j < nbits; j++)
+				if ((v >> (nbits - 1 - j)) & 1) { if (d < d1[j]) d1[j] = d; }
+				else { if (d < d0[j]) d0[j] = d; }
+		}
+	}
+
+	for (int j = 0; j < nbits; j++)
+		llr.push_back(d0[j] - d1[j]);
+}
+
+// Read the preamble at a known symbol grid and return the decoded configuration.
+// count is the last down-count seen (zero in the final super-frame).
+static bool read_preamble(const fcmplx *sym, int nsym, MConfig &cfg, int &count)
+{
+	const int fixed = m_L;          // single-symbol Fixed form (M = 1)
+	const int need = fixed + 9 * m_L;
+	if (nsym < need) return false;
+
+	int off = 0;
+	int pn = 0;
+	if (channel_dibit(&sym[off], m_L, fixedPN, pn) != 3) return false;
+	off += m_L;
+
+	uint8_t c[4];
+	pn = 0;
+	for (int k = 0; k < 4; k++) {
+		c[k] = (uint8_t)channel_dibit(&sym[off], m_L, cntPN, pn);
+		pn += m_L;
+		off += m_L;
+	}
+
+	uint8_t w[5];
+	pn = 0;
+	for (int k = 0; k < 5; k++) {
+		w[4 - k] = (uint8_t)channel_dibit(&sym[off], m_L, widPN, pn);
+		pn += m_L;
+		off += m_L;
+	}
+
+	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "multi count c=%d %d %d %d\n", c[0], c[1], c[2], c[3]);
+	uint8_t cnt = 0;
+	if (!parse_count(c, cnt)) {
+		if (getenv("APPDRX_DEBUG")) fprintf(stderr, "multi count parse fail\n");
+		return false;
+	}
+	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "multi count=%d wid w=%d %d %d %d %d\n", cnt, w[0], w[1], w[2], w[3], w[4]);
+	if (!parse_wid(w, cfg)) {
+		if (getenv("APPDRX_DEBUG")) fprintf(stderr, "multi wid parse fail\n");
+		return false;
+	}
+	count = cnt;
+	return true;
+}
+
+// Multi-super-frame preamble: the sync section is the nine-symbol fixed word,
+// the Count carries the down-count (first super-frame = M-1), and the WID
+// follows.  One super-frame is (9 + 4 + 5) * L symbols.
+static bool read_preamble_multi(const fcmplx *sym, int nsym, MConfig &cfg, int &count)
+{
+	const int sync = 9 * m_L;
+	const int need = sync + 9 * m_L;      // sync + Count(4L) + WID(5L)
+	if (nsym < need) return false;
+
+	int pn = 0;
+	for (int j = 0; j < 9; j++) {
+		int got = channel_dibit(&sym[j * m_L], m_L, fixedPN, pn);
+		if (getenv("APPDRX_DEBUG")) fprintf(stderr, "multi sync j=%d got=%d want=%d\n", j, got, fixedw[j]);
+		if (got != fixedw[j]) return false;
+		pn += m_L;
+	}
+
+	int off = sync;
+	uint8_t c[4];
+	pn = 0;
+	for (int k = 0; k < 4; k++) {
+		c[k] = (uint8_t)channel_dibit(&sym[off], m_L, cntPN, pn);
+		pn += m_L;
+		off += m_L;
+	}
+	uint8_t w[5];
+	pn = 0;
+	for (int k = 0; k < 5; k++) {
+		w[4 - k] = (uint8_t)channel_dibit(&sym[off], m_L, widPN, pn);
+		pn += m_L;
+		off += m_L;
+	}
+	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "multi count c=%d %d %d %d\n", c[0], c[1], c[2], c[3]);
+	uint8_t cnt = 0;
+	if (!parse_count(c, cnt)) {
+		if (getenv("APPDRX_DEBUG")) fprintf(stderr, "multi count parse fail\n");
+		return false;
+	}
+	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "multi count=%d wid w=%d %d %d %d %d\n", cnt, w[0], w[1], w[2], w[3], w[4]);
+	if (!parse_wid(w, cfg)) {
+		if (getenv("APPDRX_DEBUG")) fprintf(stderr, "multi wid parse fail\n");
+		return false;
+	}
+	count = cnt;
+	return true;
+}
+
+
+// ---- decoder-feedback (hard-information) iteration -------------------------
+
+static std::vector<uint8_t> *g_capture = 0;
+static void capture_payload(const uint8_t *b, int n)
+{
+	if (g_capture) g_capture->assign(b, b + n);
+}
+
+static uint8_t eq_tx_scramble(int wn, uint8_t s)
+{
+	switch (mode[wn]) {
+	case M_BPSK: case M_QPSK: case M_8PSK: return tx_scramble_psk(s);
+	case M_16QAM: return tx_scramble_16qam(s);
+	case M_32QAM: return tx_scramble_32qam(s);
+	case M_64QAM: return tx_scramble_64qam(s);
+	case M_256QAM: return tx_scramble_256qam(s);
+	default: return s;
+	}
+}
+
+// Re-encode a decoded payload into the symbols the transmitter would have sent, one
+// frame at a time, using the transmitter's own chain: encoder, puncture, interleave,
+// scrambler and mapping.  The result is the prior for the second equalisation pass.
+static bool eq_reencode(const MConfig &cfg, const std::vector<uint8_t> &payload,
+                        std::vector<fcmplx> &prior, int U, int frames)
+{
+	const Iinfo &ii = iinfo[cfg.bw][cfg.wn][cfg.ilen];
+	const int nbits = ii.n_in_bits;
+	if (nbits <= 0) return false;
+	prior.assign((size_t)frames * (size_t)U, fcmplx{0, 0});
+
+	tx_conv_conf(cfg);
+	tx_conv_init();
+	tx_interleave_config(cfg);
+	tx_interleave_reset();
+
+	// The decoder emits one byte per information bit (0/1), already in payload order.
+	std::vector<uint8_t> bits((size_t)nbits, 0);
+	for (int i = 0; i < nbits; i++)
+		bits[(size_t)i] = (size_t)i < payload.size() ? (uint8_t)(payload[(size_t)i] & 1) : 0;
+	tx_conv(bits.data(), nbits);
+
+	const int wn = cfg.wn;
+	const fcmplx *map = symbol_map_8psk;
+	if (mode[wn] == M_16QAM) map = symbol_map_16qam;
+	else if (mode[wn] == M_32QAM) map = symbol_map_32qam;
+	else if (mode[wn] == M_64QAM) map = symbol_map_64qam;
+	else if (mode[wn] == M_256QAM) map = symbol_map_256qam;
+	for (int f = 0; f < frames; f++) {
+		tx_scrambler_reset();
+		for (int u = 0; u < U; u++) {
+			uint8_t v = tx_interleave_fetch();
+			uint8_t s;
+			if (mode[wn] == M_BPSK) s = trans_bpsk[v];
+			else if (mode[wn] == M_QPSK) s = trans_qpsk[v];
+			else if (mode[wn] == M_8PSK) s = trans_8psk[v];
+			else s = v;
+			s = eq_tx_scramble(wn, s);
+			prior[(size_t)f * U + u] = map[s];
+		}
+	}
+	return true;
+}
+
+bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
+{
+	if (!m_valid || len < m_sps * m_L * 10)
+		return false;
+
+	// Expected Fixed section: di-bit 3 with the fixed PN sequence.
+	std::vector<fcmplx> ref((size_t)m_L);
+	for (int i = 0; i < m_L; i++) {
+		int db = dibit_walsh[3][i % 4];
+		ref[(size_t)i] = symbol_map_8psk[(db + fixedPN[i % 256]) % 8];
+	}
+
+	// Nine-symbol Fixed reference for M > 1 (the multi-sync form).
+	std::vector<fcmplx> ref2((size_t)(9 * m_L));
+	for (int j = 0; j < 9; j++)
+		for (int i = 0; i < m_L; i++) {
+			int db = dibit_walsh[fixedw[j]][i % 4];
+			ref2[(size_t)(j * m_L + i)] =
+				symbol_map_8psk[(db + fixedPN[(j * m_L + i) % 256]) % 8];
+		}
+
+	// Search the whole capture for the Fixed section; a recording starts before the
+	// burst, so a fixed window would miss it.  Windows far below the mean power are
+	// skipped, which keeps a long recording cheap.
+	int limit = len - m_sps * m_L - 1;
+	// Find where the burst starts: a recording may open in silence, and searching a
+	// fixed prefix of it would then miss the burst.  The first window within 20 dB of
+	// the strongest one is the burst start, and the search runs forward from there so
+	// it locks onto the first copies rather than the strongest deep inside a repeated
+	// preamble.
+	float e_max = 0;
+	int p_burst = 0;
+	for (int p = 0; p + m_sps * m_L < len; p += m_sps) {
+		float en = 0;
+		for (int i = 0; i < m_L; i++) {
+			const fcmplx &r = s[p + m_sps * i];
+			en += r.re * r.re + r.im * r.im;
+		}
+		if (en > e_max) e_max = en;
+	}
+	const float e_floor = 0.01f * e_max;
+	for (int p = 0; p + m_sps * m_L < len; p += m_sps) {
+		float en = 0;
+		for (int i = 0; i < m_L; i++) {
+			const fcmplx &r = s[p + m_sps * i];
+			en += r.re * r.re + r.im * r.im;
+		}
+		if (en >= e_floor) { p_burst = p; break; }
+	}
+	if (p_burst > 4 * m_L * m_sps) p_burst -= 4 * m_L * m_sps;   // filter/channel delay
+	const int span = (m_P > 1 ? 4 * 18 : 12) * m_L * m_sps;       // four super-frames
+	if (p_burst + span < limit) limit = p_burst + span;
+	float best = 0;
+	int bestp = -1, bestph = 0;
+	fcmplx bestcorr = {0, 0};
+	for (int p = 0; p < limit; p++) {
+		fcmplx acc0 = {0, 0};
+		float en0 = 0;
+		for (int i = 0; i < m_L; i++) {
+			const fcmplx &r = s[p + m_sps * i];
+			en0 += r.re * r.re + r.im * r.im;
+		}
+		if (en0 < e_floor) continue;
+		(void)acc0;
+		for (int ph = 0; ph < m_sps; ph++) {
+			fcmplx acc = {0, 0};
+			float en = 0;
+			for (int i = 0; i < m_L; i++) {
+				const fcmplx &r = s[p + m_sps * i + ph];
+				const fcmplx &e = ref[(size_t)i];
+				acc.re += r.re * e.re + r.im * e.im;
+				acc.im += r.im * e.re - r.re * e.im;
+				en += r.re * r.re + r.im * r.im;
+			}
+			if (en <= 0) continue;
+			float norm = sqrtf(acc.re * acc.re + acc.im * acc.im) / sqrtf(en * (float)m_L);
+			if (norm > best) {
+				best = norm;
+				bestp = p;
+				bestph = ph;
+				bestcorr = acc;
+			}
+		}
+	}
+	float best2 = 0;
+	int bestp2 = -1, bestph2 = 0;
+	fcmplx bestcorr2 = {0, 0};
+	{
+		int limit2 = len - m_sps * (9 * m_L) - 1;
+		int start2 = p_burst > 4 * m_L * m_sps ? p_burst - 4 * m_L * m_sps : 0;
+		const int span2 = (m_P > 1 ? 4 * 18 : 12) * m_L * m_sps;
+		if (start2 + span2 < limit2) limit2 = start2 + span2;
+		const int need2 = 9 * m_L;
+		for (int p = start2; p < limit2; p++) {
+			for (int ph = 0; ph < m_sps; ph++) {
+				fcmplx acc = {0, 0};
+				float en = 0;
+				for (int i = 0; i < need2; i++) {
+					const fcmplx &r = s[p + m_sps * i + ph];
+					const fcmplx &e = ref2[(size_t)i];
+					acc.re += r.re * e.re + r.im * e.im;
+					acc.im += r.im * e.re - r.re * e.im;
+					en += r.re * r.re + r.im * r.im;
+				}
+				if (en <= 0) continue;
+				float norm = sqrtf(acc.re * acc.re + acc.im * acc.im) / sqrtf(en * (float)need2);
+				if (norm > best2) { best2 = norm; bestp2 = p; bestph2 = ph; bestcorr2 = acc; }
+			}
+		}
+	}
+	const bool use_multi = (m_P > 1);
+	if (use_multi) {
+		if (bestp2 < 0) return false;
+		best = best2; bestp = bestp2; bestph = bestph2; bestcorr = bestcorr2;
+		// The search covers only the first few super-frames of a long preamble, so it
+		// can lock onto any repeated Fixed section.  Walk back in super-frame steps
+		// while the Fixed section still correlates, to the first copy: the Count there
+		// is M-1, and the data start is M super-frames after it.
+		std::vector<fcmplx> refm((size_t)(9 * m_L));
+		refm = ref2;
+		auto fixed_corr = [&](int p, int ph, fcmplx *out) -> float {
+			if (p < 0 || (long)p + (long)m_sps * (9 * m_L) > len) return 0.0f;
+			fcmplx acc = {0, 0};
+			float en = 0;
+			for (int i = 0; i < 9 * m_L; i++) {
+				const fcmplx &r = s[p + m_sps * i + ph];
+				const fcmplx &e = refm[(size_t)i];
+				acc.re += r.re * e.re + r.im * e.im;
+				acc.im += r.im * e.re - r.re * e.im;
+				en += r.re * r.re + r.im * r.im;
+			}
+			*out = acc;
+			return en > 0 ? sqrtf(acc.re * acc.re + acc.im * acc.im) /
+			                sqrtf(en * (float)(9 * m_L)) : 0.0f;
+		};
+		const float own = fixed_corr(bestp, bestph, &bestcorr);
+		const int step = 18 * m_L * m_sps;
+		int back = 0;
+		fcmplx backcorr = bestcorr;
+		for (int jj = 1; jj <= 32; jj++) {
+			int p = bestp - jj * step;
+			if (p < 0) break;
+			fcmplx c;
+			if (fixed_corr(p, bestph, &c) < 0.35f * own) break;
+			back = jj;
+			backcorr = c;
+		}
+		if (back > 0) {
+			bestp -= back * step;
+			bestcorr = backcorr;
+			if (getenv("APPDRX_DEBUG"))
+				fprintf(stderr, "appd_rx: sync walked back %d super-frames\n", back);
+		}
+	}
+	// Re-centre on the leading edge of the channel response.  The Fixed correlation
+	// peaks wherever the *strongest* path sits, but the CIR estimator is causal: if the
+	// grid follows a later path, the leading path lands at negative lags and cannot be
+	// estimated at all (the fit residual explodes and the block decodes as noise).  Take
+	// the earliest local maximum within 3 dB of the best correlation over the channel's
+	// delay spread instead.
+	{
+		const int nref = use_multi ? 9 * m_L : m_L;
+		const std::vector<fcmplx> &refsel = use_multi ? ref2 : ref;
+		auto corr_at = [&](int p) -> float {
+			if (p < 0 || (long)p + (long)m_sps * nref > len) return 0.0f;
+			fcmplx acc = {0, 0};
+			float en = 0;
+			for (int i = 0; i < nref; i++) {
+				const fcmplx &r = s[p + m_sps * i + bestph];
+				const fcmplx &e = refsel[(size_t)i];
+				acc.re += r.re * e.re + r.im * e.im;
+				acc.im += r.im * e.re - r.re * e.im;
+				en += r.re * r.re + r.im * r.im;
+			}
+			return en > 0 ? sqrtf(acc.re * acc.re + acc.im * acc.im) /
+			                sqrtf(en * (float)nref) : 0.0f;
+		};
+		const int span = 8 * m_sps;          // 8 symbols covers the 2-4.5 ms spread
+		const int lo = bestp - span < 0 ? 0 : bestp - span;
+		const int hi = bestp + span;
+		float cmax = 0;
+		std::vector<float> cv((size_t)(hi - lo + 1), 0.0f);
+		for (int p = lo; p <= hi; p++) {
+			cv[(size_t)(p - lo)] = corr_at(p);
+			if (cv[(size_t)(p - lo)] > cmax) cmax = cv[(size_t)(p - lo)];
+		}
+		if (cmax > 0) {
+			for (int p = lo + 1; p < hi; p++) {
+				const float c = cv[(size_t)(p - lo)];
+				if (c >= 0.7f * cmax && c >= cv[(size_t)(p - lo - 1)] &&
+				    c >= cv[(size_t)(p - lo + 1)]) {
+					if (getenv("APPDRX_DEBUG2")) {
+				fprintf(stderr, "  profile around %d:", bestp);
+				for (int off = -160; off <= 160; off += 16) {
+					int q = bestp + off;
+					fprintf(stderr, " %.2f", (q >= lo && q <= hi) ? cv[(size_t)(q - lo)] / cmax : 0.0f);
+				}
+				fprintf(stderr, "\n");
+			}
+			if (p != bestp && getenv("APPDRX_DEBUG"))
+						fprintf(stderr, "appd_rx: sync re-centred %d -> %d (%.2f of peak)\n",
+						        bestp, p, c / cmax);
+					bestp = p;
+					break;
+				}
+			}
+			fcmplx bc = {0, 0};
+			if (bestp >= 0 && (long)bestp + (long)m_sps * nref <= len) {
+				for (int i = 0; i < nref; i++) {
+					const fcmplx &r = s[bestp + m_sps * i + bestph];
+					const fcmplx &e = refsel[(size_t)i];
+					bc.re += r.re * e.re + r.im * e.im;
+					bc.im += r.im * e.re - r.re * e.im;
+				}
+				bestcorr = bc;
+			}
+			best = corr_at(bestp);
+		}
+	}
+	if (getenv("APPDRX_DEBUG"))
+		fprintf(stderr, "appd_rx: len=%d best=%.4f p=%d ph=%d multi=%d\n",
+		        len, best, bestp, bestph, (int)use_multi);
+	if (bestp < 0 || best < 0.35f)
+		return false;
+
+	// Refine the sampling instant to a fraction of a sample using the known Fixed
+	// section.  Without this the data symbols are sliced at a half-sample offset:
+	// the correlation still peaks, but the constellation points are attenuated and
+	// rotated by ISI.
+	float bestd = 0.0f;
+	{
+		float bestn = 0.0f;
+		const std::vector<fcmplx> &refu = use_multi ? ref2 : ref;
+		const int nref = use_multi ? 9 * m_L : m_L;
+		for (float d = -0.5f; d <= 0.5001f; d += 0.05f) {
+			fcmplx acc = {0, 0};
+			float en = 0;
+			for (int i = 0; i < nref; i++) {
+				fcmplx r = interp(s, len, (float)(bestp + m_sps * i + bestph) + d);
+				const fcmplx &e = refu[(size_t)i];
+				acc.re += r.re * e.re + r.im * e.im;
+				acc.im += r.im * e.re - r.re * e.im;
+				en += r.re * r.re + r.im * r.im;
+			}
+			float norm = en > 0 ? sqrtf(acc.re * acc.re + acc.im * acc.im) / sqrtf(en * (float)nref) : 0;
+			if (norm > bestn) {
+				bestn = norm;
+				bestd = d;
+				bestcorr = acc;
+			}
+		}
+	}
+
+	// Remove the carrier phase measured on the Fixed section at the refined timing.
+	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: bestd=%.3f\n", bestd);
+	float th = atan2f(bestcorr.im, bestcorr.re);
+	fcmplx derot = { cosf(th), -sinf(th) };
+	// Carrier frequency offset, radians per symbol; estimated below from the known
+	// preamble blocks and applied as a ramp on top of the constant derotation.
+	float w_cfo = 0.0f;
+	float w_est = 0.0f;   // candidate offset, applied only if the plain read fails
+
+	auto sym_at_d = [&](int idx, float d) -> fcmplx {
+		fcmplx r = cmul(interp(s, len, (float)(bestp + m_sps * idx + bestph) + d), derot);
+		if (w_cfo != 0.0f) {
+			const float a = -w_cfo * (float)idx;
+			const float c = cosf(a), sn = sinf(a);
+			fcmplx q;
+			q.re = r.re * c - r.im * sn;
+			q.im = r.re * sn + r.im * c;
+			r = q;
+		}
+		return r;
+	};
+	auto sym_at = [&](int idx) -> fcmplx { return sym_at_d(idx, bestd); };
+
+	// Estimate the carrier offset from the blocks of the preamble whose symbols are
+	// known: the nine-symbol Fixed word for the repeated form, or Fixed plus the Count
+	// section (zero for a single super-frame).  Each block gives one phase, and the
+	// slope across blocks is the offset.  Two free-running radios are tens of Hz apart
+	// at 14 MHz, which a fixed derotation cannot absorb.
+	if (m_L > 0 && !(getenv("APPDRX_CFO") && atoi(getenv("APPDRX_CFO")) == 0)) {
+		std::vector<fcmplx> kref;
+		if (use_multi) {
+			kref = ref2;                              // 9 blocks of m_L symbols
+		} else {
+			kref = ref;                               // 1 Fixed block
+			for (int j = 0; j < 4; j++)
+				for (int i = 0; i < m_L; i++) {
+					const int db = dibit_walsh[0][i % 4];
+					kref.push_back(symbol_map_8psk[(db + cntPN[(j * m_L + i) % 256]) % 8]);
+				}
+		}
+		const int nb = (int)kref.size() / m_L;
+		if (nb >= 2 && (long)bestp + (long)m_sps * nb * m_L < len) {
+			std::vector<double> ph((size_t)nb, 0.0);
+			for (int b = 0; b < nb; b++) {
+				fcmplx acc = {0, 0};
+				for (int i = 0; i < m_L; i++) {
+					const fcmplx r = sym_at(b * m_L + i);
+					const fcmplx &e = kref[(size_t)(b * m_L + i)];
+					acc.re += r.re * e.re + r.im * e.im;
+					acc.im += r.im * e.re - r.re * e.im;
+				}
+				ph[(size_t)b] = atan2((double)acc.im, (double)acc.re);
+			}
+			for (int b = 1; b < nb; b++) {
+				while (ph[(size_t)b] - ph[(size_t)b - 1] > M_PI) ph[(size_t)b] -= 2.0 * M_PI;
+				while (ph[(size_t)b] - ph[(size_t)b - 1] < -M_PI) ph[(size_t)b] += 2.0 * M_PI;
+			}
+			// Least squares over the block centres, x in symbols.
+			double sx = 0, sy = 0, sxx = 0, sxy = 0;
+			for (int b = 0; b < nb; b++) {
+				const double x = (double)(b * m_L) + 0.5 * (double)(m_L - 1);
+				sx += x; sy += ph[(size_t)b];
+				sxx += x * x; sxy += x * ph[(size_t)b];
+			}
+			const double den = (double)nb * sxx - sx * sx;
+			if (den > 1e-9) {
+				const double slope = ((double)nb * sxy - sx * sy) / den;
+				w_est = (float)slope;
+				if (getenv("APPDRX_DEBUG"))
+					fprintf(stderr, "appd_rx: carrier offset %.2f Hz (%d blocks)\n",
+					        slope * sr_off[m_bw][0] / (2.0 * M_PI), nb);
+			}
+		}
+	}
+
+	MConfig cfg{};
+	cfg.bw = (Bw)m_bw;
+	int count = 0;
+	int pre_syms = 0;
+	// A real oscillator offset spoils the preamble read; a fading channel's Doppler
+	// looks like a small offset but is not one, and "correcting" it costs more than it
+	// saves.  Try the read plain first and only apply the estimate if that fails.
+	// The single-super-frame form is what the radio's control interface uses, and it is
+	// where the offset has to be corrected: the preamble there is only ten blocks long,
+	// so a few hertz already spoils it.  The repeated form is left alone -- its Doppler
+	// signature on a fading channel looks like an offset and correcting for it costs
+	// more than it saves.
+	if (!use_multi) w_cfo = w_est;
+	auto read_preamble_section = [&]() -> bool {
+	if (!use_multi) {
+		// Single super-frame (M = 1): Fixed + Count + WID.
+		pre_syms = 10 * m_L;
+		if (bestp + m_sps * pre_syms + 1 > len) return false;
+		std::vector<fcmplx> pre((size_t)pre_syms);
+		for (int i = 0; i < pre_syms; i++) pre[(size_t)i] = sym_at(i);
+		if (!read_preamble(pre.data(), pre_syms, cfg, count)) {
+			if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: preamble unreadable\n");
+			return false;
+		}
+	} else {
+		// Multi super-frame.  The sync search can lock onto any of the repeated Fixed
+		// sections, and the Count at that copy is a down-counter: it says how many
+		// super-frames remain, so the data starts (count+1) super-frames after the
+		// lock.  That removes the need to walk back to the first copy, which faded
+		// copies in the way made unreliable.
+		const int sf = 18 * m_L;          // one super-frame, in symbols
+		pre_syms = sf;
+		if (bestp + m_sps * pre_syms + 1 > len) return false;
+		std::vector<fcmplx> p0((size_t)pre_syms);
+		for (int i = 0; i < pre_syms; i++) p0[(size_t)i] = sym_at(i);
+		MConfig tmp{};
+		int c0 = 0;
+		if (!read_preamble_multi(p0.data(), pre_syms, tmp, c0)) {
+			if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: multi preamble unreadable\n");
+			return false;
+		}
+		int M = c0 + 1;                   // copies from the lock to the end of the preamble
+		if (M < 1) M = 1;
+		if (M > 32) M = 32;
+		// Read the remaining copies: the WID is identical in every one (voted as a
+		// fallback if the coherent average fails) and the Counts must step down by one,
+		// which validates the first copy's Count.
+		int votes[14][4][2];
+		memset(votes, 0, sizeof(votes));
+		int bw_wn = -1, bw_il = -1, bw_ck = -1, bw_n = 0;
+		int agree = 1;
+		for (int k = 1; k < M; k++) {
+			std::vector<fcmplx> pk((size_t)pre_syms);
+			for (int i = 0; i < pre_syms; i++) pk[(size_t)i] = sym_at(i + k * pre_syms);
+			MConfig ck{};
+			int cc = 0;
+			if (!read_preamble_multi(pk.data(), pre_syms, ck, cc)) continue;
+			if (cc != c0 - k) continue;   // inconsistent copy: ignore it
+			agree++;
+			if (ck.wn < 0 || ck.wn >= 14 || ck.ilen < 0 || ck.ilen >= 4 || ck.ck < 0 || ck.ck > 1)
+				continue;
+			if (++votes[ck.wn][ck.ilen][ck.ck] > bw_n) {
+				bw_n = votes[ck.wn][ck.ilen][ck.ck];
+				bw_wn = ck.wn; bw_il = ck.ilen; bw_ck = ck.ck;
+			}
+		}
+		// Combine the copies for the WID/sync decision; the Count section differs in
+		// every copy so it is taken from the first.
+		std::vector<fcmplx> pc((size_t)pre_syms, fcmplx{0, 0});
+		for (int k = 0; k < M; k++)
+			for (int i = 0; i < pre_syms; i++) {
+				fcmplx r = sym_at(i + k * pre_syms);
+				pc[(size_t)i].re += r.re;
+				pc[(size_t)i].im += r.im;
+			}
+		for (int i = 0; i < pre_syms; i++) {
+			pc[(size_t)i].re /= (FLT)M;
+			pc[(size_t)i].im /= (FLT)M;
+		}
+		for (int i = 9 * m_L; i < 13 * m_L && i < pre_syms; i++) pc[(size_t)i] = sym_at(i);
+		int cw = 0;
+		if (!read_preamble_multi(pc.data(), pre_syms, cfg, cw)) {
+			// The coherent average is the best estimate on a slow channel, but a 1 Hz
+			// Doppler rotates the phase through the preamble and one bad copy spoils
+			// the sum.  Use the per-copy majority instead.
+			if (bw_n <= 0) {
+				if (getenv("APPDRX_DEBUG"))
+					fprintf(stderr, "appd_rx: combined preamble unreadable (M=%d, %d consistent)\n",
+					        M, agree);
+				return false;
+			}
+			cfg.wn = (Wn)bw_wn;
+			cfg.ilen = (Ilen)bw_il;
+			cfg.ck = (Ck)bw_ck;
+			cfg.bw = (Bw)m_bw;
+			if (getenv("APPDRX_DEBUG"))
+				fprintf(stderr, "appd_rx: preamble vote wn=%d ilen=%d ck=%d (%d copies)\n",
+				        bw_wn, bw_il, bw_ck, bw_n);
+		}
+		if (getenv("APPDRX_DEBUG"))
+			fprintf(stderr, "appd_rx: super-frames remaining M=%d (%d consistent)\n", M, agree);
+		count = 0;                        // the final super-frame's down-count
+		pre_syms = M * sf;               // the data starts after the remaining copies
+	}
+	return true;
+	};
+	if (!read_preamble_section()) return false;
+	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: wid wn=%d ilen=%d ck=%d count=%d\n", cfg.wn, cfg.ilen, cfg.ck, count);
+
+	// The format must name a mode this receiver can demodulate.
+	const int wn = cfg.wn, ilen = cfg.ilen;
+	if (wn < WN_0 || wn >= 14) return false;
+	if (ilen < 0 || ilen >= 4) return false;
+	const int K = ksym[m_bw][wn];
+	const int U = usym[m_bw][wn];
+	const int frames = iinfo[m_bw][wn][ilen].n_frames;
+	const int n = iinfo[m_bw][wn][ilen].n_in_bits;
+	const int depth = iinfo[m_bw][wn][ilen].n_bits;
+	const int bits_per_sym = symsz[wn];
+	if (n <= 0 || depth <= 0)
+		return false;
+	if (wn != WN_0 && (K <= 0 || U <= 0 || frames <= 0))
+		return false;
+
+	// Waveform 0: no mini-probes; 32-chip (low bandwidth) or 64-chip (high
+	// bandwidth) Walsh symbols follow the preamble directly.
+	if (wn == WN_0) {
+		const int nbits = (m_bw >= BW_30) ? 4 : 2;
+		const int nchips = (m_bw >= BW_30) ? 64 : 32;
+		const int nsym = depth / nbits;
+		if (depth % nbits) return false;
+
+		std::vector<FLT> wllr;
+		wllr.reserve((size_t)depth);
+		int wc = 0;                 // Walsh scrambler position, reset per block
+		int sym = pre_syms;         // no probe in waveform 0
+		for (int s = 0; s < nsym; s++) {
+			// Coherent, complex correlation of the 32/64 received chips against
+			// each scrambled Walsh candidate.  Hard 8PSK slicing at the W0 chip
+			// SNR destroys the processing gain the Walsh codes provide.
+			fcmplx r[64];
+			for (int i = 0; i < nchips; i++) {
+				if (sym + i >= (len - bestp - 3) / m_sps + 1) return false;
+				r[i] = sym_at(sym + i);
+			}
+			const int ncand = 1 << nbits;
+			float score[16];
+			fcmplx accs[16];
+			int best = 0;
+			float bestscore = -1.0f;
+			for (int cand = 0; cand < ncand; cand++) {
+				const uint8_t *pat = (nbits == 4) ? quadbit_walsh[cand] : dibit_walsh[cand];
+				const int per = (nbits == 4) ? 16 : 4;
+				fcmplx acc = {0, 0};
+				int w = wc;
+				for (int i = 0; i < nchips; i++) {
+					int e = (pat[i % per] + walsh_pn(w)) & 7;
+					acc.re += r[i].re * symbol_map_8psk[e].re + r[i].im * symbol_map_8psk[e].im;
+					acc.im += r[i].im * symbol_map_8psk[e].re - r[i].re * symbol_map_8psk[e].im;
+					w = (w + 3) % SCRAM_SEQ_N;
+				}
+				float sc = acc.re * acc.re + acc.im * acc.im;
+				const uint8_t *alt = (nbits == 4) ? alt_quadbit_walsh[cand] : alt_dibit_walsh[cand];
+				const int aper = (nbits == 4) ? 32 : 8;
+				fcmplx acc2 = {0, 0};
+				w = wc;
+				for (int i = 0; i < nchips; i++) {
+					int e = (alt[i % aper] + walsh_pn(w)) & 7;
+					acc2.re += r[i].re * symbol_map_8psk[e].re + r[i].im * symbol_map_8psk[e].im;
+					acc2.im += r[i].im * symbol_map_8psk[e].re - r[i].re * symbol_map_8psk[e].im;
+					w = (w + 3) % SCRAM_SEQ_N;
+				}
+				float sc2 = acc2.re * acc2.re + acc2.im * acc2.im;
+				if (sc2 > sc) { sc = sc2; acc = acc2; }
+				score[cand] = sc;
+				accs[cand] = acc;
+				if (sc > bestscore) { bestscore = sc; best = cand; }
+			}
+			// Max-log soft LLR per bit (positive means bit = 1).
+			for (int j = 0; j < nbits; j++) {
+				float m0 = -1.0f, m1 = -1.0f;
+				for (int cand = 0; cand < ncand; cand++) {
+					if ((cand >> (nbits - 1 - j)) & 1) { if (score[cand] > m1) m1 = score[cand]; }
+					else { if (score[cand] > m0) m0 = score[cand]; }
+				}
+				wllr.push_back(m1 - m0);
+			}
+			// Track the carrier phase from the winning Walsh correlation.
+			{
+				float ph = atan2f(accs[best].im, accs[best].re);
+				const float beta = 0.02f;
+				float c = cosf(-beta * ph), sn = sinf(-beta * ph);
+				fcmplx nd;
+				nd.re = derot.re * c - derot.im * sn;
+				nd.im = derot.re * sn + derot.im * c;
+				derot = nd;
+			}
+			wc = (wc + 3 * nchips) % SCRAM_SEQ_N;
+			sym += nchips;
+		}
+		if ((int)wllr.size() != depth) return false;
+
+		cfg_out = cfg;
+		cfg_out.bw = (Bw)m_bw;
+		if (appd_llr_hook) appd_llr_hook(wllr.data(), (int)wllr.size());
+		deinterleave_config(cfg_out);
+		deinterleave_reset();
+		depuncture_config(cfg_out);
+		viterbi_config(cfg_out);
+		for (FLT v : wllr) deinterleave_load(v);
+		return true;
+	}
+
+	MConfig probe_cfg{};
+	probe_cfg.bw = (Bw)m_bw;
+	probe_cfg.wn = (Wn)wn;
+	probe_cfg.ilen = (Ilen)ilen;
+	probe_cfg.ck = cfg.ck;
+	fcmplx probe[576], aprobe[576];
+	if (create_mini_probe(probe_cfg, probe, aprobe) != K)
+		return false;
+
+	// Align the data grid so that the whole channel response is causal.  The sync
+	// locks onto the strongest path; on a two-path channel that is sometimes the
+	// delayed one, and the leading path then lands at negative lags where the causal
+	// CIR estimator cannot see it.  The CIR fit residual is flat while both paths are
+	// causal and rises once the leading path is pushed negative, so the alignment is
+	// the first offset that fits well -- used only when the sync position itself does
+	// not fit, which leaves an already-aligned grid (and a noiseless one) untouched.
+	{
+		const int maxoff = 10 * m_sps;            // covers 4.5 ms of delay spread
+		std::vector<float> s2v((size_t)(maxoff + 1), 1e30f);
+		fcmplx hv[EQ_MAX_TAPS];
+		float best_s2 = 1e30f, e0 = 0;
+		const int Lg = eq_cir_len(m_bw);
+		const fcmplx *pr0 = (ilen == I_L && iinfo[m_bw][wn][I_L].n_frames == 1) ? aprobe : probe;
+		for (int k = 0; k <= maxoff; k++) {
+			std::vector<fcmplx> yv((size_t)K);
+			float e = 0;
+			for (int i = 0; i < K; i++) {
+				yv[(size_t)i] = sym_at_d(pre_syms + i, bestd - (float)k);
+				e += yv[(size_t)i].re * yv[(size_t)i].re + yv[(size_t)i].im * yv[(size_t)i].im;
+			}
+			if (k == 0) e0 = e;
+			float s2 = 0;
+			if (!eq_est_cir(yv.data(), pr0, K, Lg, hv, &s2)) continue;
+			s2v[(size_t)k] = s2;
+			if (s2 < best_s2) best_s2 = s2;
+		}
+		// A shift only matters when the sync position cannot fit the response at all
+		// (residual well above the noise) and some other offset fits well.
+		if (e0 > 0 && best_s2 < 0.25f * e0) {
+			const float thr = best_s2 + 1e-4f * e0;
+			int k_align = 0;
+			if (s2v[0] > thr) {
+				for (int k = 2; k <= maxoff; k++)
+					if (s2v[(size_t)k] <= thr) { k_align = k; break; }
+			}
+			if (getenv("APPDRX_DEBUG2"))
+				fprintf(stderr, "  align: s2(0)=%.4g best=%.4g k=%d\n", s2v[0], best_s2, k_align);
+			if (k_align > 0) {
+				bestd -= (float)k_align;
+				if (getenv("APPDRX_DEBUG"))
+					fprintf(stderr, "appd_rx: grid aligned by -%d samples (%.1f symbols)\n",
+					        k_align, (double)k_align / (double)m_sps);
+			}
+		}
+	}
+
+	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: K=%d U=%d frames=%d n=%d depth=%d symsz=%d\n", K, U, frames, n, depth, bits_per_sym);
+	const int long_frames = iinfo[m_bw][wn][I_L].n_frames;
+	fcmplx *map = 0;
+	int mapn = 0;
+	switch (mode[wn]) {
+	case M_BPSK:   map = symbol_map_8psk;  mapn = 8;   break;
+	case M_QPSK:   map = symbol_map_8psk;  mapn = 8;   break;
+	case M_8PSK:   map = symbol_map_8psk;  mapn = 8;   break;
+	case M_16QAM:  map = symbol_map_16qam; mapn = 16;  break;
+	case M_32QAM:  map = symbol_map_32qam; mapn = 32;  break;
+	case M_64QAM:  map = symbol_map_64qam; mapn = 64;  break;
+	case M_256QAM: map = symbol_map_256qam; mapn = 256; break;
+	default: return false;
+	}
+
+	std::vector<FLT> llr;
+	llr.reserve((size_t)depth);
+
+	// The equaliser is opt-in until it has been validated on the flat-channel
+	// regression; APPDRX_EQ=0 restores the one-tap path.
+	const char *eqenv = getenv("APPDRX_EQ");
+	const int  eqmode = (eqenv && *eqenv) ? atoi(eqenv) : 0;   // 0 off, 1 DFE, 2 block
+	const bool eq_requested = eqmode != 0;
+
+	// Optional second pass driven by the decoded payload (hard-information iteration).
+	const char *itenv = getenv("APPDRX_EQITER");
+	const int npass = (eq_requested && itenv && atoi(itenv) > 0) ? 2 : 1;
+	std::vector<fcmplx> prior((size_t)frames * (size_t)U, fcmplx{0, 0});
+	std::vector<uint8_t> payload;
+	// CIR at the previous frame's probe, for a three-point (quadratic) fit across the
+	// block.  The channel can curve inside a 256-symbol block (1 Hz Doppler), and a
+	// straight line through the two bounding probes leaves a residual that does not
+	// shrink with SNR.
+	fcmplx hprev[EQ_MAX_TAPS];
+
+	for (int pass = 0; pass < npass; pass++) {
+	const fcmplx *fprior = pass ? prior.data() : 0;
+	llr.clear();
+	int sym = pre_syms;
+	bool have_prev = false;
+	// The three-probe fit pays off on the high-order QAM modes, whose decision
+	// regions are tight enough for the model error to matter; on PSK it only adds
+	// estimate noise, so it is the default for QAM and opt-out via APPDRX_EQTQ=0.
+	const bool qam_mode = (mode[m_wn] == M_16QAM || mode[m_wn] == M_32QAM ||
+	                       mode[m_wn] == M_64QAM || mode[m_wn] == M_256QAM);
+	const bool tq = getenv("APPDRX_EQTQ") ? atoi(getenv("APPDRX_EQTQ")) != 0 : qam_mode;
+	for (int f = 0; f < frames; f++) {
+		if (sym + K + U > (len - bestp - 3) / m_sps + 1)
+			return false;
+
+		const fcmplx *pr = (ilen == I_L && f == long_frames - 1) ? aprobe : probe;
+
+		// The symbol timing can walk slowly across a long block (resampler phase,
+		// filter group delay).  The probe is known, so measure the best fractional
+		// sampling instant for this frame before demodulating it.
+		float fd = bestd;
+		{
+			float bn = -1.0f;
+			for (float d = bestd - 1.5f; d <= bestd + 1.5f; d += 0.05f) {
+				fcmplx acc = {0, 0};
+				float en = 0;
+				for (int i = 0; i < K; i++) {
+					fcmplx r = sym_at_d(sym + i, d);
+					const fcmplx &e = pr[i];
+					acc.re += r.re * e.re + r.im * e.im;
+					acc.im += r.im * e.re - r.re * e.im;
+					en += r.re * r.re + r.im * r.im;
+				}
+				float norm = en > 0 ? sqrtf(acc.re * acc.re + acc.im * acc.im) / sqrtf(en * (float)K) : 0;
+				if (norm > bn) { bn = norm; fd = d; }
+			}
+			if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: frame %d timing %.3f (norm %.3f)\n", f, fd, bn);
+		}
+
+		// Known probe samples at this frame's timing, and the one-tap estimate the
+		// flat-channel path uses (also the fallback when the equaliser is off).
+		fcmplx yp[576];
+		fcmplx num = {0, 0};
+		float den = 0;
+		for (int i = 0; i < K; i++) {
+			fcmplx r = sym_at_d(sym + i, fd);
+			yp[i] = r;
+			fcmplx c = cmul(r, cconj(pr[i]));
+			num.re += c.re;
+			num.im += c.im;
+			den += pr[i].re * pr[i].re + pr[i].im * pr[i].im;
+		}
+		if (den <= 0) return false;
+		if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: frame %d probe sym=%d den=%.3f\n", f, sym, den);
+		fcmplx gain = { num.re / den, num.im / den };
+		float g2 = gain.re * gain.re + gain.im * gain.im;
+		if (g2 < 1e-12f) return false;
+
+		// Channel estimate and MMSE-DFE design for this frame.
+		bool eqon = eq_requested;
+		int eqL = 0, eqNf = 0, eqNb = 0;
+		fcmplx eh[EQ_MAX_TAPS], ew[EQ_MAX_TAPS], eb[EQ_MAX_TAPS];
+		float esig2 = 0;
+		if (eqon) {
+			eqL = eq_cir_len(m_bw);
+			if (getenv("APPDRX_EQL")) eqL = atoi(getenv("APPDRX_EQL"));
+			float hthr = 2.5f;
+			if (getenv("APPDRX_EQTH")) hthr = (float)atof(getenv("APPDRX_EQTH"));
+			if (!eq_est_cir(yp, pr, K, eqL, eh, &esig2)) {
+				eqon = false;
+			} else {
+				eq_threshold_cir(eh, eqL, esig2, K - eqL + 1, hthr);
+				eqNf = eqL + 8;
+				if (eqNf > EQ_MAX_TAPS) eqNf = EQ_MAX_TAPS;
+				eqNb = eqL - 1;
+				if (getenv("APPDRX_EQNF")) eqNf = atoi(getenv("APPDRX_EQNF"));
+				if (getenv("APPDRX_EQNB")) eqNb = atoi(getenv("APPDRX_EQNB"));
+				eq_dfe_design(eh, eqL, esig2, eqNf, eqNb, ew, eb);
+			}
+		}
+		if (getenv("APPDRX_DEBUG") && f < 3) {
+			fprintf(stderr, "appd_rx: frame %d eq=%d L=%d Nf=%d Nb=%d sig2=%.4f h0=%.3f\n",
+			        f, (int)eqon, eqL, eqNf, eqNb, esig2, eqon ? eh[0].re : 0.0f);
+			if (eqon) {
+				fprintf(stderr, "  h:");
+				for (int i = 0; i < eqL; i++) fprintf(stderr, " %.0f", eh[i].re);
+				fprintf(stderr, "\n  w:");
+				for (int i = 0; i < eqNf && i < 6; i++) fprintf(stderr, " %.3f,%.3f", ew[i].re, ew[i].im);
+				fprintf(stderr, "\n  b:");
+				for (int i = 0; i < eqNb && i < 6; i++) fprintf(stderr, " %.3f,%.3f", eb[i].re, eb[i].im);
+				fprintf(stderr, "\n");
+			}
+		}
+
+		sym += K;
+		const size_t llr_frame_start = llr.size();
+		std::vector<fcmplx> ds((size_t)U);
+		for (int u = 0; u < U; u++) ds[(size_t)u] = sym_at_d(sym + u, fd);
+
+		// Block mode: solve the whole data block at once from the estimated CIR,
+		// using the next probe's first L-1 symbols to observe the block tail.
+		std::vector<fcmplx> sblk;
+		std::vector<double> svar;        // per-symbol posterior error variance
+		bool blockon = eqon && eqmode == 2;
+		// Per-symbol LLR weighting from the block solver's posterior variance: a
+		// symbol the channel nulled is unreliable even when its slice looks close,
+		// and the decoder has to see that.  Mode 1 keeps the frame's RMS
+		// normalisation (shape only), mode 2 uses the absolute calibration.
+		const int llrw = blockon && getenv("APPDRX_EQLW") ? atoi(getenv("APPDRX_EQLW")) : 0;
+		// Time-varying channel: the probes at both ends of the block give the CIR at
+		// its start and end, and the block is equalised with the interpolated CIR of
+		// every sample.  This is the default; APPDRX_EQTV=0 keeps the constant-CIR
+		// solver for comparison.
+		const bool tv = blockon && (!getenv("APPDRX_EQTV") || atoi(getenv("APPDRX_EQTV")) != 0);
+		fcmplx eh1[EQ_MAX_TAPS];
+		bool have_h1 = false;
+		std::vector<fcmplx> hm;
+		if (blockon) {
+			sblk.assign((size_t)U, fcmplx{0, 0});
+			int M = U + eqL - 1;
+			// Only the next data frame's probe follows this block; after the last
+			// frame of the burst the samples are the block's own convolution tail.
+			bool ext = (f + 1 < frames);
+			if (sym + M > (len - bestp - 3) / m_sps + 1) { M = U; ext = false; }
+			if (M < U) blockon = false;
+			else {
+				std::vector<fcmplx> yext((size_t)M);
+				for (int m = 0; m < M; m++)
+					yext[(size_t)m] = (m < U) ? ds[(size_t)m] : sym_at_d(sym + m, fd);
+				// contribution of the preceding known probe
+				for (int m = 0; m < eqL - 1 && m < M; m++)
+					for (int l = m + 1; l < eqL; l++) {
+						const fcmplx &t = pr[K + m - l];
+						yext[(size_t)m].re -= eh[l].re * t.re - eh[l].im * t.im;
+						yext[(size_t)m].im -= eh[l].re * t.im + eh[l].im * t.re;
+					}
+				// Second CIR estimate at the next frame's probe: the channel the data
+				// sees moves between the two probes that bound the block.
+				if (tv && ext) {
+					const fcmplx *prn = (ilen == I_L && f + 1 == long_frames - 1) ? aprobe : probe;
+					std::vector<fcmplx> yn((size_t)K);
+					for (int i = 0; i < K; i++) yn[(size_t)i] = sym_at_d(sym + U + i, fd);
+					float s2n = 0;
+					if (eq_est_cir(yn.data(), prn, K, eqL, eh1, &s2n)) {
+						float hthr = 2.5f;
+						if (getenv("APPDRX_EQTH")) hthr = (float)atof(getenv("APPDRX_EQTH"));
+						eq_threshold_cir(eh1, eqL, s2n, K - eqL + 1, hthr);
+						have_h1 = true;
+					}
+				}
+				// Phase/magnitude normalisation from the mini-probes: interpolate the
+				// complex gain between this frame's probe and the next one, and remove it
+				// from the block samples before the solve.  The equaliser then sees a
+				// (near) unit-gain, zero-phase channel and only has to handle the ISI.
+				fcmplx g0 = {0, 0}, g1 = {0, 0};
+				bool pm = false;
+				float pm0 = 1.0f;
+				if (ext && !have_h1 && getenv("APPDRX_EQPM") && atoi(getenv("APPDRX_EQPM")) != 0) {
+					std::vector<fcmplx> yn((size_t)K);
+					for (int i = 0; i < K; i++) yn[(size_t)i] = sym_at_d(sym + U + i, fd);
+					fcmplx hn[EQ_MAX_TAPS];
+					float s2n = 0;
+					const fcmplx *prn2 = (ilen == I_L && f + 1 == long_frames - 1) ? aprobe : probe;
+					if (eq_est_cir(yn.data(), prn2, K, eqL, hn, &s2n)) {
+						g0 = eh[0];
+						g1 = hn[0];
+						pm = true;
+					}
+				}
+				// contribution of the following known probe
+				if (ext) {
+					const fcmplx *prn = (ilen == I_L && f + 1 == long_frames - 1) ? aprobe : probe;
+					for (int m = U; m < M; m++) {
+						int k = m - U;
+						for (int l = 0; l <= k && l < eqL; l++) {
+							const fcmplx &t = prn[k - l];
+							// This probe sits at the end of the block, so subtract it with
+							// the CIR estimated there, not the block-start one.
+							const fcmplx &c = have_h1 ? eh1[l] : eh[l];
+							yext[(size_t)m].re -= c.re * t.re - c.im * t.im;
+							yext[(size_t)m].im -= c.re * t.im + c.im * t.re;
+						}
+					}
+				}
+				if (pm) {
+					float a0 = g0.re * g0.re + g0.im * g0.im;
+					if (a0 > 1e-20f) {
+						for (int m = 0; m < M; m++) {
+							float lam = (float)(m + 1) / (float)(U + 1);
+							if (lam > 1.0f) lam = 1.0f;
+							fcmplx g;
+							g.re = g0.re + lam * (g1.re - g0.re);
+							g.im = g0.im + lam * (g1.im - g0.im);
+							float a = g.re * g.re + g.im * g.im;
+							if (a < 1e-20f) continue;
+							float cr = g.re / a, ci = -g.im / a;
+							float re = yext[(size_t)m].re, im = yext[(size_t)m].im;
+							yext[(size_t)m].re = re * cr - im * ci;
+							yext[(size_t)m].im = re * ci + im * cr;
+						}
+						// Normalise the CIR by the same reference so the solver sees the
+						// constellation in its nominal scale.
+						pm0 = sqrtf(a0);
+						fcmplx inv;
+						inv.re = g0.re / a0;
+						inv.im = -g0.im / a0;
+						for (int l = 0; l < eqL; l++) eh[l] = cmul(eh[l], inv);
+						if (getenv("APPDRX_DEBUG") && f < 2)
+							fprintf(stderr, "appd_rx: pm norm |g0|=%.3f g1=%.3f,%.3f\n",
+							        pm0, g1.re, g1.im);
+					} else pm = false;
+				}
+				float s2 = esig2;
+				if (getenv("APPDRX_EQSIG")) s2 *= (float)atof(getenv("APPDRX_EQSIG"));
+				// Linear interpolation of the CIR between the probes: the probe
+				// centres sit (K-1)/2 symbols outside the block at each end.
+				if (have_h1) {
+					hm.resize((size_t)M * eqL);
+					const float span = (float)(U + K - 1);
+					// Three-point Lagrange fit through the probes at t = -1, 0, +1,
+					// where t is measured in probe spacings from this frame's probe.
+					const float P = (float)(U + K);
+					const float t0 = -0.5f * (float)(K - 1);
+					for (int m = 0; m < M; m++) {
+						if (tq && have_prev) {
+							const float t = ((float)m - t0) / P;
+							const float wm = 0.5f * t * (t - 1.0f);
+							const float w0 = 1.0f - t * t;
+							const float wp = 0.5f * t * (t + 1.0f);
+							for (int l = 0; l < eqL; l++) {
+								hm[(size_t)m * eqL + l].re = wm * hprev[l].re +
+									w0 * eh[l].re + wp * eh1[l].re;
+								hm[(size_t)m * eqL + l].im = wm * hprev[l].im +
+									w0 * eh[l].im + wp * eh1[l].im;
+							}
+						} else {
+							float lam = ((float)m + 0.5f * (float)(K - 1)) / span;
+							if (lam < 0.0f) lam = 0.0f;
+							if (lam > 1.0f) lam = 1.0f;
+							for (int l = 0; l < eqL; l++) {
+								hm[(size_t)m * eqL + l].re = eh[l].re + lam * (eh1[l].re - eh[l].re);
+								hm[(size_t)m * eqL + l].im = eh[l].im + lam * (eh1[l].im - eh[l].im);
+							}
+						}
+					}
+				}
+				auto solve_block = [&](const fcmplx *pri, float lam, fcmplx *out, double *var) {
+					if (have_h1)
+						return appd_eq_block_solve_tv(yext.data(), M, hm.data(), eqL, s2, out, U,
+						                              pri, lam, 0, var);
+					return appd_eq_block_solve(yext.data(), M, eh, eqL, s2, out, U, pri, lam, 0, var);
+				};
+				if (llrw) svar.assign((size_t)U, 0.0);
+				blockon = solve_block(0, 0.0f, sblk.data(), llrw ? svar.data() : 0);
+				// Decision-directed refinement: re-solve with the sliced symbols as a
+				// prior mean.  This is the block SIC/DFE pass.
+				// One decision-directed refinement pass by default: re-solve the block
+				// with the sliced symbols as a prior mean.  With the time-varying CIR
+				// the first pass is accurate enough for the decisions to help (it was
+				// harmful with the earlier constant-CIR first pass).
+				int nit = 1;
+				if (getenv("APPDRX_EQIT")) nit = atoi(getenv("APPDRX_EQIT"));
+				if (blockon && nit > 0 && !fprior) {
+					std::vector<int> pnv((size_t)U);
+					{
+						int sc2 = 0;
+						const int msk = (1 << bits_per_sym) - 1;
+						for (int u = 0; u < U; u++) {
+							const bool psk = (mode[wn] == M_BPSK || mode[wn] == M_QPSK || mode[wn] == M_8PSK);
+							pnv[(size_t)u] = psk ? (scram_tab[sc2] & 7) : (scram_tab[sc2] & msk);
+							sc2 = (sc2 + (psk ? 3 : bits_per_sym)) % SCRAM_SEQ_N;
+						}
+					}
+					// Gate the refinement on the first pass's decision quality: a block
+					// that sits in a deep fade slices mostly wrong, and a prior built from
+					// those decisions reinforces the errors.  EVM^2 above 0.25 (EVM 50 %)
+					// means the block is already an outage; leave it to the decoder.
+					double ee = 0, es = 0;
+					for (int u = 0; u < U; u++) {
+						fcmplx dd = eq_decide(sblk[(size_t)u], wn, pnv[(size_t)u]);
+						double dr = sblk[(size_t)u].re - dd.re, di = sblk[(size_t)u].im - dd.im;
+						ee += dr * dr + di * di;
+						es += (double)dd.re * dd.re + (double)dd.im * dd.im;
+					}
+					if (es > 0 && ee > 0.25 * es) nit = 0;
+					std::vector<fcmplx> prior((size_t)U), sn((size_t)U);
+					float lam = esig2 * 8.0f;
+					if (getenv("APPDRX_EQLAM")) lam = esig2 * (float)atof(getenv("APPDRX_EQLAM"));
+					for (int it = 0; it < nit; it++) {
+						for (int u = 0; u < U; u++) prior[(size_t)u] = eq_decide(sblk[(size_t)u], wn, pnv[(size_t)u]);
+						if (!solve_block(prior.data(), lam, sn.data(), 0))
+							break;
+						sblk.swap(sn);
+					}
+				}
+				// Second pass: re-solve with the symbols re-encoded from the decoded
+				// payload as a strong prior.
+				if (blockon && fprior) {
+					std::vector<fcmplx> op((size_t)U), sn2((size_t)U);
+					for (int u = 0; u < U; u++) op[(size_t)u] = fprior[(size_t)f * U + u];
+					float ilam = 1.0f;
+					if (getenv("APPDRX_EQILAM")) ilam = (float)atof(getenv("APPDRX_EQILAM"));
+					if (solve_block(op.data(), s2 * ilam, sn2.data(), 0))
+						sblk.swap(sn2);
+				} else
+				// Oracle test: re-solve with the true transmitted symbols as a strong
+				// prior.  This bounds the gain that decoder feedback could provide.
+				if (blockon && getenv("APPDRX_EQORACLE") && appd_oracle_hook) {
+					std::vector<fcmplx> op((size_t)U), sn2((size_t)U);
+					for (int u = 0; u < U; u++) op[(size_t)u] = appd_oracle_hook(f, u);
+					if (solve_block(op.data(), s2 * 100.0f, sn2.data(), 0)) {
+						sblk.swap(sn2);
+					}
+				}
+				// MMSE shrinkage compensation: the linear MMSE estimate is biased
+				// towards zero by alpha = 1 - C_ii, where C is the posterior error
+				// covariance.  Estimate alpha from the block residual and un-bias the
+				// symbols so the slicer sees the true constellation scale.
+				if (blockon && getenv("APPDRX_EQB") && atoi(getenv("APPDRX_EQB")) != 0) {
+					double e = 0;
+					int cnt = 0;
+					for (int m = 0; m < M; m++) {
+						fcmplx acc = {0, 0};
+						for (int l = 0; l < eqL; l++) {
+							int j = m - l;
+							if (j < 0 || j >= U) continue;
+							const fcmplx &c = have_h1 ? hm[(size_t)m * eqL + l] : eh[l];
+							acc.re += c.re * sblk[(size_t)j].re - c.im * sblk[(size_t)j].im;
+							acc.im += c.re * sblk[(size_t)j].im + c.im * sblk[(size_t)j].re;
+						}
+						float dr = yext[(size_t)m].re - acc.re;
+						float di = yext[(size_t)m].im - acc.im;
+						e += (double)dr * dr + (double)di * di;
+						cnt++;
+					}
+					float res = cnt > 0 ? (float)(e / cnt) : 0.0f;
+					float alpha = 1.0f - res;
+					if (alpha < 0.2f) alpha = 0.2f;
+					if (alpha > 1.0f) alpha = 1.0f;
+					for (int u = 0; u < U; u++) {
+						sblk[(size_t)u].re /= alpha;
+						sblk[(size_t)u].im /= alpha;
+					}
+					if (getenv("APPDRX_DEBUG") && f < 2)
+						fprintf(stderr, "appd_rx: bias comp res=%.3f alpha=%.3f\n", res, alpha);
+				}
+			}
+			if (getenv("APPDRX_DEBUG") && f < 3)
+				fprintf(stderr, "appd_rx: block f=%d ok=%d L=%d sig2=%.3g\n", f, (int)blockon, eqL, esig2);
+		}
+		// Remember this probe's CIR as the previous point for the next block.
+		if (eqon && eqL > 0) {
+			for (int l = 0; l < eqL; l++) hprev[l] = eh[l];
+			have_prev = true;
+		}
+
+		std::vector<fcmplx> dec;
+		dec.reserve((size_t)U);
+		float th = 0.0f;      // residual carrier phase tracked on the equalised symbols
+		int sc = 0;
+		const int mask = (1 << bits_per_sym) - 1;
+		for (int u = 0; u < U; u++) {
+			const bool pskmode = (mode[wn] == M_BPSK || mode[wn] == M_QPSK || mode[wn] == M_8PSK);
+			const int pn = pskmode ? (scram_tab[sc] & 7) : (scram_tab[sc] & mask);
+			fcmplx z;
+			if (eqon) {
+				fcmplx acc;
+				if (blockon) {
+					acc = sblk[(size_t)u];
+				} else {
+					acc.re = 0;
+					acc.im = 0;
+					for (int j = 0; j < eqNf; j++) {
+						int t = u - j;
+						const fcmplx &r = (t >= 0) ? ds[(size_t)t] : yp[K + t];
+						acc.re += ew[j].re * r.re + ew[j].im * r.im;
+						acc.im += ew[j].re * r.im - ew[j].im * r.re;
+					}
+					for (int k = 0; k < eqNb; k++) {
+						int t = u - 1 - k;
+						const fcmplx &dprev = (t >= 0) ? dec[(size_t)t] : pr[K + t];
+						acc.re -= eb[k].re * dprev.re + eb[k].im * dprev.im;
+						acc.im -= eb[k].re * dprev.im - eb[k].im * dprev.re;
+					}
+				}
+				float cph = cosf(-th), sph = sinf(-th);
+				z.re = acc.re * cph - acc.im * sph;
+				z.im = acc.re * sph + acc.im * cph;
+				fcmplx dp = eq_decide(z, wn, pn);
+				float dp2 = dp.re * dp.re + dp.im * dp.im;
+				const float beta = (getenv("APPDRX_EQPH") && atof(getenv("APPDRX_EQPH")) >= 0) ? (float)atof(getenv("APPDRX_EQPH")) : 0.1f;
+				float perr = dp2 > 0 ? (z.im * dp.re - z.re * dp.im) / dp2 : 0.0f;
+				if (dp2 > 0) th += beta * perr;
+				if (th > 1.2f) th = 1.2f;
+				if (th < -1.2f) th = -1.2f;
+				dec.push_back(dp);
+			} else {
+				fcmplx r = ds[(size_t)u];
+				z = cmul(r, cconj(gain));
+				z.re /= g2;
+				z.im /= g2;
+			}
+			if (appd_z_hook) appd_z_hook(z);
+			if (getenv("APPDRX_ERRSTAT") && appd_oracle_hook && eqon) {
+				fcmplx truth = appd_oracle_hook(f, u);
+				double dr = z.re - truth.re, di = z.im - truth.im;
+				double a = (double)truth.re * truth.re + (double)truth.im * truth.im;
+				if (a > 1e-12) {
+					int b = u * 8 / U;
+					g_evm_s[b] += (dr * dr + di * di) / a;
+					g_evm_c[b]++;
+				}
+			}
+			int idx = nearest(z, map, mapn);
+			if (getenv("APPDRX_DEBUG") && ((f == 0 && u < 6) || (f == 3 && u >= 30 && u < 37))) {
+				float gi = (float)(bestp + m_sps * (sym + u) + bestph) + bestd;
+				fcmplx rr = interp(s, len, gi);
+				fprintf(stderr, "appd_rx: u=%d idxraw=%.2f raw %.3f %.3f z %.3f %.3f idx=%d pn=%d\n",
+				        u, gi, rr.re, rr.im, z.re, z.im, idx, pn);
+			}
+			const size_t l0 = llr.size();
+			demod_soft(z, wn, pn, llr);
+			if (llrw && u < (int)svar.size()) {
+				const double vv = svar[(size_t)u];
+				if (vv > 1e-9) {
+					double g = 1.0 / vv;
+					if (g > 1e4) g = 1e4;    // a very clean symbol must not swamp the block
+					for (size_t i = l0; i < llr.size(); i++) llr[i] *= (FLT)g;
+				}
+			}
+			sc = (sc + (pskmode ? 3 : bits_per_sym)) % SCRAM_SEQ_N;
+		}
+		// Normalise the frame's soft values: the equalised noise level changes with
+		// the fading gain, and an unnormalised LLR scale lets strong frames dominate
+		// the decoder's path metrics.  The per-symbol weighting above already carries
+		// the absolute calibration, so it is skipped there.
+		if (eqon && llrw != 2) {
+			double p = 0;
+			size_t cnt = llr.size() - llr_frame_start;
+			for (size_t i = llr_frame_start; i < llr.size(); i++)
+				p += (double)llr[i] * llr[i];
+			if (cnt > 0 && p > 0) {
+				double rms = sqrt(p / (double)cnt);
+				if (rms > 1e-6) {
+					float g = (float)(3.0 / rms);
+					for (size_t i = llr_frame_start; i < llr.size(); i++) llr[i] *= g;
+				}
+			}
+		}
+		sym += U;
+	}
+
+	if ((int)llr.size() != depth) {
+		if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: llr=%zu depth=%d\n", llr.size(), depth);
+		return false;
+	}
+
+	cfg_out = cfg;
+	cfg_out.bw = (Bw)m_bw;
+	bits_out = 0;
+	{
+		const char *ls = getenv("APPDRX_LLRSCALE");
+		if (ls && *ls) {
+			float g = (float)atof(ls);
+			for (FLT &v : llr) v *= g;
+		}
+	}
+	if (appd_llr_hook && pass + 1 == npass) appd_llr_hook(llr.data(), (int)llr.size());
+
+	deinterleave_config(cfg_out);
+	deinterleave_reset();
+	depuncture_config(cfg_out);
+	viterbi_config(cfg_out);
+	if (pass + 1 < npass) {
+		void (*prev)(const uint8_t *, int) = modem_get_output_hook();
+		payload.clear();
+		g_capture = &payload;
+		modem_set_output_hook(capture_payload);
+		for (FLT v : llr)
+			deinterleave_load(v);
+		modem_set_output_hook(prev);
+		g_capture = 0;
+		if (!eq_reencode(cfg, payload, prior, U, frames))
+			return false;
+		if (getenv("APPDRX_DEBUG")) {
+			fprintf(stderr, "  reenc payload %zu bytes, prior:", payload.size());
+			for (int i = 0; i < 4; i++) fprintf(stderr, " %.2f,%.2f", prior[(size_t)i].re, prior[(size_t)i].im);
+			fprintf(stderr, "\n");
+		}
+	} else {
+		for (FLT v : llr)
+			deinterleave_load(v);
+	}
+	} // pass
+	if (getenv("APPDRX_ERRSTAT")) {
+		fprintf(stderr, "appd_rx: EVM rms per block eighth:");
+		for (int b = 0; b < 8; b++)
+			fprintf(stderr, " %s%.1f%%", b ? " " : "",
+			        g_evm_c[b] ? 100.0 * sqrt(g_evm_s[b] / (double)g_evm_c[b]) : 0.0);
+		fprintf(stderr, "  (n=%ld)\n", g_evm_c[0]);
+		for (int b = 0; b < 8; b++) { g_evm_s[b] = 0; g_evm_c[b] = 0; }
+	}
+	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: decoded\n");
+	return true;
+}

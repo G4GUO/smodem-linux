@@ -1,0 +1,9 @@
+# build products
+obj/
+bin/
+build/
+build-*/
+*.o
+*.d
+*.log
+*.tar.gz
