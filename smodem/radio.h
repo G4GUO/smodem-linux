@@ -1,11 +1,10 @@
 // radio.h : the radio the modem talks to.
 //
-// This replaces the LimeSuite front end.  The modem calls the same handful of entry
-// points it always did -- open, set the rate, set the frequency, key, send samples,
-// receive samples -- and everything below that line is the Radioberry C library
-// (hf_libs/radioberry), HPSDR Protocol 1 over UDP.
+// The modem's whole view of the radio is the handful of entry points below -- open,
+// set the rate, set the frequency, key, send samples, receive samples -- and everything
+// behind them is the Radioberry C library (radioberry/), HPSDR Protocol 1 over UDP.
 //
-// Three things the Radioberry makes different from a Lime:
+// Three things to know about the Radioberry:
 //
 //   * Rates.  The gateware implements 48000, 96000, 192000 and 384000 only, while the
 //     modem's rate is set by its bandwidth: 76.8 kHz at BW_3, 153.6 kHz at BW_6, and

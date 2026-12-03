@@ -5,8 +5,8 @@ Windows sources with the minimum changed to build with g++/clang++ and behave th
 
 The Windows build files have since been removed, because this tree is built on Linux
 only: the `.sln`, the `.vcxproj` and its filters, the AppWizard `ReadMe.txt`, the
-precompiled-header stub `stdafx.cpp`, `targetver.h` and the two LimeSuite DLL export
-lists. The original project, with all of those, is untouched in `../smodem`.
+precompiled-header stub `stdafx.cpp` and `targetver.h`. The original project, with all
+of those, is untouched in `../smodem`.
 
 ## Build
 
@@ -52,23 +52,22 @@ Output: `build/smodem`. `cmake --install build --prefix ~/.local` puts it in
 | `SMODEM_RB_DIR` | `../hf_libs/radioberry` | where `radioberry.c` and `radioberry.h` live |
 | `SMODEM_NATIVE` | `OFF` | build with `-march=native` |
 
-Dependencies: a C++17 compiler, CMake ≥ 3.16, and the Radioberry C library. No LimeSuite.
+Dependencies: a C++17 compiler, CMake ≥ 3.16, and the vendored Radioberry C library.
 
 ## What changed, and why
 
 The Windows surface was small: one `windows.h`, two `Sleep()` calls, two Win32 thread
-creates, `tchar.h`/`SDKDDKVer.h` from the precompiled header, and LimeSuite.
+creates, and `tchar.h`/`SDKDDKVer.h` from the precompiled header.
 
 | file | change |
 |---|---|
 | `smodem/stdafx.h` | now just the shared standard includes and the `M_PI` fallback; the Windows SDK headers are gone with the Windows build |
-| `smodem/mdefs.h` | `__RADIO__` is not defined when `SMODEM_NO_RADIO` is set, so a build without LimeSuite compiles the hardware calls out instead of failing to link |
+| `smodem/mdefs.h` | `__RADIO__` is not defined when `SMODEM_NO_RADIO` is set, so a build without the radio compiles the hardware calls out instead of failing to link |
 | `smodem/smodem.cpp` | `CreateThread`/`Sleep` replaced by `std::thread`/`std::this_thread`; `m_running` is `std::atomic<bool>`. The thread bodies are otherwise untouched, and this compiles on Windows too, so there is one path rather than two |
 | `smodem/fft.h` | `int Fft::fit(int n);` → `int fit(int n);` — the in-class qualification is an MSVC extension, g++ rejects it |
 | `CMakeLists.txt` | new: builds the same sources, compiles `radioberry.c` with the C compiler, keeps `radio.cpp` out of the target when the radio is off |
-| `Makefile` | new: the same build in plain GNU make, for building by hand without CMake. It stamps the compiler flags into `obj/.config`, so switching `LIME`, `DEBUG` or `NATIVE` rebuilds everything rather than quietly reusing objects built with other flags |
+| `Makefile` | new: the same build in plain GNU make, for building by hand without CMake. It stamps the compiler flags into `obj/.config`, so switching `RADIO`, `DEBUG` or `NATIVE` rebuilds everything rather than quietly reusing objects built with other flags |
 | `smodem/Makefile` | forwards any target to the Makefile above, so `make` works from inside the source directory too |
-| `smodem/lime.cpp` | deleted: the LimeSuite front end, replaced by `radio.cpp` |
 | `smodem/radio.h`, `radio.cpp` | new: the Radioberry front end (see below) |
 | `smodem/resample.h`, `resample.cpp` | new: rational sample-rate conversion between the modem's rate and the radio's |
 | `smodem/rrc.h`, `rrc.cpp` | new: the transmit RRC, extracted so it can be built for any number of samples per symbol |
@@ -80,27 +79,22 @@ Every source still `#include "stdafx.h"`. The name is a leftover from the precom
 header; the file is now simply the common header, and both build systems compile the
 sources directly.
 
-## The radio: Radioberry instead of LimeSuite
+## The radio: Radioberry
 
-The Lime calls were eight functions, and every one of them now goes to the Radioberry C
-library in `../hf_libs/radioberry` (HPSDR Protocol 1 over UDP):
+The radio layer is the set of entry points in `radio.h`, all backed by the Radioberry C
+library in `radioberry/` (HPSDR Protocol 1 over UDP):
 
-| was | now |
+| function | purpose |
 |---|---|
-| `lime_open()` | `radioberry_open()` |
-| `lime_close()` | `radioberry_close()` |
-| `lime_set_sr(rate)` | `radioberry_set_sample_rate(rate)` |
-| `lime_set_freq(f)` | `radioberry_set_frequency(f)` |
-| `lime_got_to_duplex/transmit/receive()` | `radioberry_got_to_*()`, and `duplex` now really does mean unkeyed and listening |
-| `lime_transmit_samples(scmplx*, n)` | `radioberry_transmit_samples(scmplx*, n)` |
-| `lime_receive_samples(scmplx*, n)` | `radioberry_receive_samples(scmplx*, n)` |
+| `radioberry_open()`, `radioberry_close()` | open and close the board |
+| `radioberry_set_sample_rate(rate)` | the modem's rate, resampled to the radio's |
+| `radioberry_set_frequency(hz)` | dial frequency |
+| `radioberry_got_to_duplex/transmit/receive()` | keying; `duplex` really does mean unkeyed and listening |
+| `radioberry_transmit_samples(iq, n)`, `radioberry_receive_samples(iq, n)` | sample transfer |
 
-Not everything had an equivalent, and those were dropped rather than faked: the Lime's
-AGC, its VCTCXO correction, its GPIO reads and writes, and its firmware-version check.
-The Radioberry has no such registers, so `lime_set_agc()`, `lime_show_agc()`,
-`lime_set_vctcxo_correction()`, `lime_get_vctcxo_correction()`, `lime_configure_gpio()`,
-`lime_read_ptt()`, `lime_ptt_tx()`, `lime_ptt_rx()` and
-`lime_check_firmware_version()` have gone with `lime.cpp`.
+The board offers tuning, receive gain, transmit drive, PTT and filter selection, and the
+modem exposes exactly those; there is no AGC, reference-oscillator correction or GPIO
+interface on this hardware, so none is offered.
 
 The default frequency is **14 MHz**, both in `main()` and as the library's own default.
 
