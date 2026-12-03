@@ -8,7 +8,7 @@
 #   make run             build and run
 #   make clean           remove obj/ and bin/
 #
-# The radio is the Radioberry C library in ../hf_libs/radioberry; set RB_DIR to point
+# The radio is the vendored Radioberry C library in radioberry/; set RB_DIR to point
 # somewhere else.  radioberry.c is compiled as C and linked in.
 
 # --- configuration ---------------------------------------------------------
@@ -17,7 +17,7 @@ BBC         := gcc
 BIN         := bin/smodem
 OBJDIR      := obj
 SRCDIR      := smodem
-RB_DIR      ?= ../hf_libs/radioberry
+RB_DIR      ?= radioberry
 EXTRA_INC   :=
 SRCS        := $(wildcard $(SRCDIR)/*.cpp)
 CSRC        :=

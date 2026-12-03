@@ -15,7 +15,7 @@ With plain make, from this directory or from `smodem/`:
 ```sh
 make                  # with the Radioberry radio
 make RADIO=0          # no radio: DSP only
-make RB_DIR=/path     # the radioberry C library (default ../hf_libs/radioberry)
+make RB_DIR=/path     # the radioberry C library (default radioberry/, vendored)
 make DEBUG=1          # -O0 -g
 make V=1              # show the full compiler commands
 make run

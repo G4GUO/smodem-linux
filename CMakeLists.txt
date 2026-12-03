@@ -11,7 +11,7 @@ project(smodem C CXX)
 #
 # Options
 #   SMODEM_RADIO   ON/OFF  build the Radioberry front end (default ON)
-#   SMODEM_RB_DIR  path    the radioberry C library (default ../hf_libs/radioberry)
+#   SMODEM_RB_DIR  path    the radioberry C library (default ./radioberry)
 #   SMODEM_NATIVE  ON      -march=native (default OFF: portable binaries)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -23,7 +23,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 set(SMODEM_RADIO ON CACHE BOOL "Build the Radioberry radio front end")
-set(SMODEM_RB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../hf_libs/radioberry"
+set(SMODEM_RB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/radioberry"
     CACHE PATH "Directory holding radioberry.c and radioberry.h")
 set(SMODEM_NATIVE OFF CACHE BOOL "Build with -march=native")
 
