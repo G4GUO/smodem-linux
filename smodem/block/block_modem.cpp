@@ -61,6 +61,8 @@ bool BlockModem::configure(const BlockProfile &p)
 	// source has no more to give.
 
 	m_profile = p;
+	m_pre_syms = pre_syms;
+	m_sps = sps;
 	m_block_bits = nbits;
 	m_block_bytes = nbits / 8;
 	m_block_samples = (pre_syms + block_syms) * sps;
@@ -68,6 +70,7 @@ bool BlockModem::configure(const BlockProfile &p)
 	appd_rx_set_max_blocks(64);
 	m_buf.clear();
 	m_out.clear();
+	m_preamble.clear();
 	m_decoded = 0;
 	m_failed = 0;
 	m_configured = true;
@@ -258,7 +261,22 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 			modem_set_output_hook(0);
 			if (ok && consumed > 0) {
 				const size_t take = std::min((size_t)consumed, m_buf.size());
-				m_buf.erase(m_buf.begin(), m_buf.begin() + (long)take);
+				// Keep the received preamble.  The next blocks have no preamble of their
+				// own, so the service re-attaches this one and the following decode
+				// re-syncs on it -- a continuation without a second transmitted preamble.
+				const int lock = appd_rx_last_sync();
+				const size_t pre_samples = (size_t)m_pre_syms * (size_t)m_sps;
+				if (m_preamble.empty() && lock >= 0 &&
+				    (size_t)lock + pre_samples <= m_buf.size())
+					m_preamble.assign(m_buf.begin() + lock,
+					                  m_buf.begin() + (long)lock + (long)pre_samples);
+
+				std::vector<fcmplx> next;
+				if (!m_preamble.empty() && take < m_buf.size()) {
+					next = m_preamble;
+					next.insert(next.end(), m_buf.begin() + (long)take, m_buf.end());
+				}
+				m_buf.swap(next);
 				m_decoded += (long)g_blocks.size();
 				for (auto &b : g_blocks) m_out.push_back(std::move(b));
 				m_last_attempt = 0;

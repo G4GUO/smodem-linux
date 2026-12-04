@@ -81,8 +81,11 @@ private:
 	int     m_block_bytes = 0;
 	int     m_block_bits = 0;
 	int     m_block_samples = 0;
+	int     m_pre_syms = 0;
+	int     m_sps = 1;
 	std::vector<fcmplx> m_buf;
 	std::deque<std::vector<uint8_t>> m_out;   // decoded blocks waiting for the caller
+	std::vector<fcmplx> m_preamble;           // the received preamble, kept for continuation
 	long    m_decoded = 0;
 	long    m_failed = 0;
 	bool    m_padded = false;

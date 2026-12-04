@@ -292,3 +292,32 @@ burst the 600 ms key-up settling that the first burst gets.
 - The reader thread and ring are behind `SMODEM_NO_READER` while the window work is
   outstanding; the default is the reader (real-time flow), the air test runs with
   `SMODEM_NO_READER=1` until the decoder keeps up.
+
+## One preamble, many blocks
+
+The demodulator now decodes every block a preamble covers (`appd_rx_set_max_blocks`), the
+transmitter sends one preamble followed by all the blocks (`transmit_blocks`), and the
+service carries the received preamble across decode calls so the next block can be decoded
+without a second transmitted preamble.
+
+Loopback (`make RADIO=0 blockloop`): one preamble + 3 blocks, 18,432 bits, 0 errors.
+Loopback (`make RADIO=0 modematest`): `transmit_data` 8,192 bits -> 2 blocks, 0 errors.
+
+Over the air, 3 kHz WID 5 medium, 14.000 MHz:
+
+```
+sent 18432 bits, received 2304 bytes in 6 blocks (expected 2304), 12.5 s air, 13.0 s to decode
+payload: 0 bit errors of 18432 (BER 0.00e+00), first at -1; stuffing: 0 non-zero
+air test: PASS
+
+sent 36864 bits, received 4608 bytes in 12 blocks (expected 4608), 24.0 s air, 24.5 s to decode
+payload: 780 bit errors of 36864 (BER 2.12e-02), first at 21707
+air test: FAIL
+```
+
+Six blocks are clean; at twelve, errors start in block four.  The cause is the carrier
+state: the service re-syncs each continuation on the *saved* preamble, which is by then
+several seconds old, so the constant phase and the CFO ramp it measures are stale and drift
+inside each later block.  The fix is to carry the demodulator's own sync state (derotation
+phase, CFO, timing, symbol position) across blocks instead of re-deriving it from the stale
+preamble.
