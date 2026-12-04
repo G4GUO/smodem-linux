@@ -1,7 +1,7 @@
 # Modem interface for the ARQ layer
 
 **Status:** modem side complete through Gate 5 of `STREAMING-MODEM-PLAN.md` (branch
-`streaming-modem`, commit `3760898`).  Verified in loopback and on the bench for the
+`streaming-modem`).  Verified in loopback and on the bench for the
 single-block path; see the tests named at the end.  Not yet run over the air through this
 facade — the two-radio soak is Gate 8 and belongs with the ARQ work.
 
@@ -15,7 +15,7 @@ not acknowledge.
 smodem/block/modem.h        the interface below
 smodem/block/modem.cpp
 smodem/block/block_modem.*  the block engine it wraps (lower level, not needed by ARQ)
-smodem/block/rx_worker.*    used internally for the receive thread
+smodem/block/rx_worker.*    a queueing receive thread, not used by Modem itself
 ```
 
 Include `block/modem.h`; link the modem objects (the `smodem` target already does).
@@ -185,18 +185,15 @@ The modem gives whole blocks; the ARQ frame gives the block an identity.  A one-
 frame is simplest: put a sequence number and a CRC in the payload, keep it below
 `block_bits()`.
 
-```
-Wire frame, carried inside one block (big endian):
-    uint32 seq | uint32 len | len bytes of data | uint32 crc32
-Keep the whole frame within block_bits()/8 bytes; the modem pads the rest with zeros.
+One frame per block, carried as a byte buffer (big endian):
 
-// Sender: send one frame, wait for its ACK, retransmit on timeout or NAK.
-bool send_frame(Modem &m, const Frame &f, uint32_t &ack);
-// Receiver: on each decoded block, check CRC, update expected_seq, send ACK/NAK.
-
-// The receive side needs the sequence number to decide whether a block is new,
-// a retransmission (drop it, re-ACK), or a gap (NAK the missing one).
 ```
+uint32 seq | uint32 len | len bytes of data | uint32 crc32
+```
+
+Keep the whole frame within `block_bits()/8` bytes; the modem pads the rest with zeros.
+On the receive side the sequence number decides whether a block is new, a retransmission
+(drop it, re-ACK) or a gap (NAK the missing one); the CRC decides whether to keep it.
 
 Notes for that layer:
 
