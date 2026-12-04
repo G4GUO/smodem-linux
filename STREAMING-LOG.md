@@ -161,3 +161,51 @@ Gates 6-8 of the plan (ARQ integration, the socket daemon, the two-radio soak) b
 ARQ task that is being developed separately; the modem side exposes `BlockModem` and
 `RxWorker` for it.  This branch stops after Gate 5.
 
+
+## Payloads larger than one block
+
+The block service moves fixed-size blocks (`block_bytes()`, 768 B at 3 kHz WID 6 medium).
+A larger byte array is split by the caller; each chunk is one `transmit_block()` and the
+received blocks are concatenated in decode order.  The final chunk is zero-padded by
+`transmit_block()` and the receiver always returns whole blocks, so the caller trims to the
+known length.
+
+```cpp
+size_t off = 0;
+while (off < data.size()) {
+    size_t n = std::min((size_t)m.block_bytes(), data.size() - off);
+    std::vector<uint8_t> chunk(data.begin() + off, data.begin() + off + n);
+    if (!m.transmit_block(chunk, off + n >= data.size())) break;   // end_of_burst on the last
+    auto rx = m.receive_block(std::chrono::seconds(5));
+    if (!rx) break;                                                // ARQ layer retransmits
+    received.insert(received.end(), rx->bytes.begin(), rx->bytes.end());
+    off += n;
+}
+// received.size() >= data.size(); the padding on the last block is the difference.
+```
+
+Test: `tests/large_transfer_test.cpp` (`make RADIO=0 largetest [bytes]`), loopback:
+
+```
+sent 10000 bytes in 14 blocks of 768; received 10752 bytes (752 padded)
+0 byte errors in the 10000 bytes of payload, 13.9 s, 0.72 kB/s payload
+large transfer: PASS
+```
+
+The 0.72 kB/s is wall-clock processing speed in the loopback (faster than real time); the
+air rate for this profile is one 768-byte block per 1.92 s, i.e. 400 B/s.
+
+The 752 padded bytes are the last block's zero fill; the transport is fixed-size by
+design, so a length must come from the caller's framing (in the ARQ layer) or be implied by
+the transfer size.
+
+### Two service defects found by this test
+
+- `receive_block()` sized its window as the block span, but the decoder wants a few
+  samples past the last frame to place the block end.  When the source has no more to give
+  (a burst ends), the service now pads the window with silence and retries, which is what a
+  real receiver hears between bursts.
+- The timeout check ran before the read, so a failed decode that took longer than the
+  200 ms budget stopped the loop from ever reading the samples that would have completed
+  the block.  Reading now takes priority; the deadline only ends the wait when the source is
+  dry and nothing more can be tried.

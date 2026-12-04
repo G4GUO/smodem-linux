@@ -69,6 +69,7 @@ private:
 	std::vector<fcmplx> m_buf;
 	long    m_decoded = 0;
 	long    m_failed = 0;
+	bool    m_padded = false;
 };
 
 #endif

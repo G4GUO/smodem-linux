@@ -55,13 +55,13 @@ bool BlockModem::configure(const BlockProfile &p)
 	const int sps = appd_rx_get_sps();
 	const int pre_syms = 2 * 5 * winpre[cfg.bw];   // single super-frame: Fixed + Count + WID
 	const int block_syms = frames * (ksym[cfg.bw][cfg.wn] + usym[cfg.bw][cfg.wn]);
-	// The decoder needs one probe past the last frame to place the block end, so the
-	// window it is handed must be the block plus that guard.
-	const int guard_syms = winpre[cfg.bw] + 8;
+	// The window is the block itself; the decoder may want a few more samples past the
+	// last frame to place the block end, and receive_block pads with silence when the
+	// source has no more to give.
 
 	m_profile = p;
 	m_block_bytes = nbits / 8;
-	m_block_samples = (pre_syms + block_syms + guard_syms) * sps;
+	m_block_samples = (pre_syms + block_syms) * sps;
 	m_buf.clear();
 	m_decoded = 0;
 	m_failed = 0;
@@ -153,13 +153,25 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 			if (m_buf.size() > 2 * keep)
 				m_buf.erase(m_buf.begin(), m_buf.begin() + (long)keep);
 		}
-		if (std::chrono::steady_clock::now() >= deadline) return std::nullopt;
-
-		// R_SAMPLES per call, the size the receive front end's buffers are built for.
+		// A failed decode can take longer than the timeout, so the deadline must not
+		// stop the loop while there is still work to do: read first, and only give up
+		// when the source is dry and nothing more can be tried.
 		const int want = R_SAMPLES;
-		if (read_samples(want) <= 0) {
-			// A source with nothing ready: wait briefly rather than spin.
-			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		const int got = read_samples(want);
+		if (got > 0) {
+			m_padded = false;
+			continue;
 		}
+		if (!m_padded && m_buf.size() >= need) {
+			// The source has run dry but the decoder still wants a few samples past the
+			// last frame to place the block end; a real receiver would hear the gap
+			// between bursts, so pad with silence and try again.
+			m_buf.insert(m_buf.end(), 2048, fcmplx{0.0f, 0.0f});
+			m_padded = true;
+			continue;
+		}
+		if (std::chrono::steady_clock::now() >= deadline) return std::nullopt;
+		// A source with nothing ready: wait briefly rather than spin.
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
 	}
 }

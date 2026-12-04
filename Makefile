@@ -75,7 +75,7 @@ OBJS        := $(SRCS:$(SRCDIR)/%.cpp=$(OBJDIR)/%.o) \
 DEPS        := $(OBJS:.o=.d)
 
 # --- rules -----------------------------------------------------------------
-.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest
+.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest
 
 all: $(BIN)
 
@@ -204,6 +204,14 @@ $(OBJDIR)/streamtest: tests/stream_worker_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
 
 streamtest: $(OBJDIR)/streamtest
 	@./$(OBJDIR)/streamtest
+
+# A payload larger than one block, split and reassembled by the caller.
+$(OBJDIR)/largetest: tests/large_transfer_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
+	@echo "  CXX     tests/large_transfer_test.cpp"
+	$(Q)$(CC) $(CXXFLAGS) tests/large_transfer_test.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+largetest: $(OBJDIR)/largetest
+	@./$(OBJDIR)/largetest
 
 # Equaliser solver checks: constant and time-varying block least squares.
 $(OBJDIR)/eqtest: tests/eq_block_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
