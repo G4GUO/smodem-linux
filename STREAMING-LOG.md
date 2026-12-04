@@ -143,17 +143,22 @@ Throughput: one block (1.92 s of signal) decodes in about 0.7 s, i.e. the worker
 roughly 2.7x the 3 kHz WID 6 medium block rate on this host.  In `--fast` mode the sender
 deliberately outruns it; the run then passes the integrity checks but leaves a backlog.
 
-**10-minute real-time run (Gate 5 criterion):**
+**10-minute real-time runs (Gate 5 criterion):**
 
 ```
+# 2026-12-04 17:17, before the service padding/deadline fixes
 ran 602.5 s: sent 291, received 290, missing 0, duplicate/out-of-order 0, payload errors 0
 worker: decoded 291, dropped 0, queued 1
-unacknowledged at the end: 1
+gate 5: PASS
+
+# 2026-12-04 19:03, final code
+ran 601.8 s: sent 293, received 292, missing 0, duplicate/out-of-order 0, payload errors 0
+worker: decoded 293, dropped 0, queued 1
 gate 5: PASS
 ```
 
-The single unacknowledged block is the one in flight when the run ended.  No loss, no
-duplication, no payload error over 291 consecutive numbered blocks.
+In both runs the single unacknowledged block is the one in flight when the timer ended.
+No loss, no duplication, no payload error over 291 and 293 consecutive numbered blocks.
 
 ## Scope note
 
