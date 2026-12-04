@@ -95,7 +95,9 @@ layer must carry its own sequence number and CRC** and discard failures.
 ## 5. Sizes and timing
 
 One block is `block_bits()` bits.  The "seconds/block" column is the transmission time of
-one burst including its preamble, measured with `make RADIO=0 blocktable`:
+one burst including its preamble, measured with `make RADIO=0 blocktable`.  The preamble is
+10·L symbols and comes out at about 133 ms at every bandwidth, so it costs a bigger share
+of the short blocks than of the long ones.
 
 | kHz | WID | ilen | bits/block | bytes/block | seconds/block |
 |----:|----:|:----:|-----------:|------------:|--------------:|
@@ -183,12 +185,10 @@ The modem gives whole blocks; the ARQ frame gives the block an identity.  A one-
 frame is simplest: put a sequence number and a CRC in the payload, keep it below
 `block_bits()`.
 
-```cpp
-struct Frame {
-    uint32_t seq;
-    uint32_t len;          // payload bytes, before modem stuffing
-    uint8_t  data[];
-};                         // plus a CRC over all of it
+```
+Wire frame, carried inside one block (big endian):
+    uint32 seq | uint32 len | len bytes of data | uint32 crc32
+Keep the whole frame within block_bits()/8 bytes; the modem pads the rest with zeros.
 
 // Sender: send one frame, wait for its ACK, retransmit on timeout or NAK.
 bool send_frame(Modem &m, const Frame &f, uint32_t &ack);
@@ -212,8 +212,10 @@ Notes for that layer:
 
 ## 8. Limits the ARQ layer must know
 
-- One preamble per block (v1): every 768-byte block at 3 kHz WID 6 medium costs about 6.5 %
-  preamble overhead.  Wider bandwidths amortise it better.
+- One preamble per block (v1).  At 3 kHz WID 6 that is 6.5 % overhead with the medium
+  interleaver (2.05 s blocks), about 22 % with the short one (0.61 s) and 1.7 % with the
+  long one (7.81 s).  The preamble is ~133 ms whatever the bandwidth, so the interleaver,
+  not the bandwidth, decides the overhead.
 - No socket or daemon yet: this is an in-process C++ interface (Gate 7 of the plan adds
   `smodemd`).
 - 48 kHz bandwidth transmit is blocked by the Radioberry daemon's fixed 48 kSa/s DUC; the
