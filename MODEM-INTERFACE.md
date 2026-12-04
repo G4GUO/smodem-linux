@@ -59,7 +59,9 @@ Errors: `MODEM_OK = 0`, `MODEM_ERR_CONFIG = -1`, `MODEM_ERR_TX = -2`,
 `transmit_data(buffer, length_in_bits)`:
 
 1. null-stuffs the caller's bits with zeros up to a whole number of interleaver blocks;
-2. keys the transmitter and sends every block back to back with the carrier held;
+2. keys the transmitter and sends every block, one burst per block, keying and unkeying
+   each burst (`SMODEM_BLOCK_HOLD=1` keeps the carrier up instead, but the inter-burst
+   transition currently degrades the next preamble on this hardware);
 3. blocks until the transmission has gone out and unkeys;
 4. returns the number of bits transmitted **including the stuffing** (>= `length_in_bits`),
    or a negative error.
@@ -209,7 +211,8 @@ Notes for that layer:
 
 ## 8. Limits the ARQ layer must know
 
-- One preamble per block (v1).  At 3 kHz WID 6 that is 6.5 % overhead with the medium
+- One preamble per block (v1), and a key-up per block: every block is an independent
+  burst.  At 3 kHz WID 6 that is 6.5 % overhead with the medium
   interleaver (2.05 s blocks), about 22 % with the short one (0.61 s) and 1.7 % with the
   long one (7.81 s).  The preamble is ~133 ms whatever the bandwidth, so the interleaver,
   not the bandwidth, decides the overhead.
@@ -235,3 +238,30 @@ Notes for that layer:
 | `make RADIO=0 largetest` | a 10 kB payload split and reassembled |
 
 Logs for the gate runs are in `STREAMING-LOG.md`.
+
+## 10. Live air test
+
+`tests/air_test.cpp` (`make RADIO=1 airtest ARGS="<bw> <wn> <ilen> [bits]"`) runs the
+interface over the air: one board transmits through `transmit_data()`, the other decodes in
+the receive thread, and the received bytes are compared with the payload bit for bit.
+
+```
+SMODEM_TX_IP=10.168.1.33 SMODEM_RX_IP=10.168.1.23 ./obj/airtest 3 5 2 36864
+sent 36864 bits, received 4608 bytes in 12 blocks (expected 4608), 34.5 s air, 35.0 s to decode
+payload: 0 bit errors of 36864 (BER 0.00e+00), first at -1; stuffing: 0 non-zero
+air test: PASS
+```
+
+Results on the bench at 14.000 MHz (drive 0x40, gain 0x60, per-block keying):
+
+| profile | blocks | air time | result |
+|---|---|---|---|
+| 3 kHz WID 5 medium, 6 blocks | 6 | 17.3 s | 0 errors |
+| 3 kHz WID 5 medium, 12 blocks | 12 | 34.5 s | 0 errors |
+| 3 kHz WID 6 medium, 2 blocks | 2 | 5.8 s | 0 errors |
+| 3 kHz WID 8 medium, 1 block | 1 | 2.9 s | 0 errors |
+
+The receive path needs a bounded search window: the decoder searches one block plus a
+margin for the preamble, and once locked the probe positions are arithmetic, so it keeps
+the buffer from the lock and waits for the block to complete rather than re-searching.
+That keeps the decode at real time (the runs above decode in about the air time).

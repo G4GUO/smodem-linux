@@ -181,6 +181,8 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out);
 // so a streaming caller can advance its buffer past it.
 bool appd_rx_process_ex(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out,
                         int &start_sample, int &consumed_samples);
+// Where the last call locked (0 if it found no preamble), even when it returned false.
+int appd_rx_last_sync(void);
 void rx_config(MConfig cfg);
 
 // Rx stage A

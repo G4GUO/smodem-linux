@@ -180,11 +180,14 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 	const size_t need = (size_t)m_block_samples;
 	const size_t keep = (size_t)m_block_samples;
 
+	// The decoder searches this window for a preamble; once locked, the probe positions
+	// are arithmetic.  Keep the window to one block plus a margin so the search cost is
+	// fixed, and slide it rather than letting the buffer grow without limit.
+	const size_t window = need + need / 8;
 	for (;;) {
-		// A failed attempt scans the whole buffer, which costs about a second.  Attempt
-		// again only after half a block of new samples, or the decode falls behind the
-		// stream and the ring starts dropping the bursts it has not looked at yet.
-		if (m_buf.size() >= need && m_buf.size() - m_last_attempt >= need / 2) {
+		// One attempt per quarter block of new samples: the search costs about half of
+		// that, so the decoder stays ahead of the radio.
+		if (m_buf.size() >= need && m_buf.size() - m_last_attempt >= need / 4) {
 			m_last_attempt = m_buf.size();
 			MConfig parsed{};
 			int bo = 0, start = 0, consumed = 0;
@@ -207,10 +210,19 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 				return rb;
 			}
 			m_failed++;
-			// Nothing decoded: keep the tail (it may hold the start of the next burst)
-			// and let the caller feed more.
-			if (m_buf.size() > 2 * keep)
-				m_buf.erase(m_buf.begin(), m_buf.begin() + (long)keep);
+			const int lock = appd_rx_last_sync();
+			if (lock > 0) {
+				// A preamble was found but the block was not complete: keep the buffer
+				// from the preamble (the probe positions follow arithmetically) and wait
+				// for the rest instead of sliding the lock away.
+				m_buf.erase(m_buf.begin(), m_buf.begin() + lock);
+				m_last_attempt = 0;
+			} else if (m_buf.size() > need) {
+				// Nothing locked: advance a quarter block so the next search covers new
+				// ground rather than the same noise.
+				m_buf.erase(m_buf.begin(), m_buf.begin() + (long)(need / 4));
+				m_last_attempt = 0;
+			}
 		}
 		// A failed decode can take longer than the timeout, so the deadline must not
 		// stop the loop while there is still work to do: read first, and only give up

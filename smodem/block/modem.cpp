@@ -50,10 +50,10 @@ long Modem::transmit_data(const uint8_t *buffer, size_t length_in_bits)
 		if (buffer[i / 8] & (0x80u >> (i % 8)))
 			stuffed[i / 8] = (uint8_t)(stuffed[i / 8] | (0x80u >> (i % 8)));
 
-	// One burst per block (v1), carrier held to the end, then unkey.  SMODEM_BLOCK_UNKEY
-	// unkeys between blocks instead, which gives every burst a clean key-up; use it when
-	// the held-carrier transition degrades the next preamble.
-	const bool unkey_each = getenv("SMODEM_BLOCK_UNKEY") != 0;
+	// One burst per block (v1).  Every burst is keyed and unkeyed: holding the carrier
+	// across blocks is cheaper but the inter-burst transition degrades the next preamble
+	// on this hardware, so that is opt-in with SMODEM_BLOCK_HOLD=1 until it is fixed.
+	const bool unkey_each = getenv("SMODEM_BLOCK_HOLD") == 0;
 	long rc = (long)total;
 	for (size_t b = 0; b < nblocks; b++) {
 		const bool last = unkey_each || (b + 1 == nblocks);

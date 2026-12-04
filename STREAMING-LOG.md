@@ -256,21 +256,21 @@ Program: `tests/air_test.cpp`, `make RADIO=1 airtest ARGS="<bw> <wn> <ilen> [bit
 with `SMODEM_TX_IP` and `SMODEM_RX_IP`.  One radio transmits through
 `transmit_data()`, the other receives in the interface's receive thread; no loopback.
 
-**Single block, WID 6 medium, 3 kHz:**
+**Results (14.000 MHz, drive 0x40, gain 0x60, one burst per block):**
 
-```
-block 1 at 4.5 s: 8E 1C E1 C7
-sent 6144 bits, received 768 bytes in 1 blocks (expected 768), 2.9 s air, 4.2 s to decode
-air test: PASS
-```
+| profile | blocks | air time | bit errors |
+|---|---|---|---|
+| 3 kHz WID 5 medium, 6 blocks | 6 | 17.3 s | 0 / 18432 |
+| 3 kHz WID 5 medium, 12 blocks | 12 | 34.5 s | 0 / 36864 |
+| 3 kHz WID 6 medium, 2 blocks | 2 | 5.8 s | 0 / 12288 |
+| 3 kHz WID 8 medium, 1 block | 1 | 2.9 s | 0 / 12288 |
 
-Zero bit errors; the payload matched byte for byte.
+All runs decoded in roughly the air time (12 blocks: 34.5 s air, 35.0 s to decode).
 
-**Two blocks, same profile:** the first block decodes, the second is unreliable.  With the
-carrier held across the boundary the second preamble often fails (`wid parse fail`); with
-`SMODEM_BLOCK_UNKEY=1` (a key-up per block) both blocks arrive, but the run then showed
-hundreds of bit errors, so the bench link itself was degraded at the time of the run
-(earlier soak runs on the same boards at 3 kHz gave 0/15360).
+**Holding the carrier across blocks does not work yet:** with `SMODEM_BLOCK_HOLD=1` the
+second burst's preamble usually fails to read (the inter-burst transition degrades it), so
+every block is keyed and unkeyed separately.  That is the default, and it also gives each
+burst the 600 ms key-up settling that the first burst gets.
 
 ### Finding: the receive path needs a sliding window
 
@@ -278,12 +278,11 @@ hundreds of bit errors, so the bench link itself was degraded at the time of the
   it runs the radio's datagrams are dropped.  A dedicated reader thread feeding a ring fixes
   the sample flow (it then runs at real time), but the decoder then needs about a second to
   scan a whole growing buffer, so it falls behind and the ring drops samples.
-- `receive_block()` now attempts a decode only after half a block of new samples
-  (`m_last_attempt`), which bounds the scan rate but is not enough: the attempt still scans
-  the whole buffer.
-- The next step is a sliding window: attempt the decode on at most about one block plus a
-  margin of samples, dropping the front of the window between attempts.  Then the decode
-  cost is bounded and the ring never has to drop.
+- The search window is now one block plus a margin, and the decoder reports where it
+  locked (`appd_rx_last_sync()`): on a failed decode it keeps the buffer from the lock and
+  waits for the block to complete rather than sliding the preamble away, and with no lock
+  it advances a quarter block so the next search covers new ground.  That fixed the
+  falling-behind: the air runs above decode in about the air time.
 
 ### Radio layer changes this exposed
 

@@ -33,6 +33,9 @@ static long   g_evm_c[8];
 // appd_rx_process_ex() reports these so a streaming caller can advance its buffer.
 static int g_span_start = 0;
 static int g_span_end = 0;
+// Where the last search locked, even if the decode then failed: a caller can keep the
+// buffer from there and wait for the rest of the block instead of re-searching.
+static int g_last_sync = 0;
 
 // The receive chain's RRC output is at the rate plan's sps (2 or 5), not a fixed 2.
 void appd_rx_set_sps(int sps)
@@ -815,6 +818,7 @@ static bool eq_reencode(const MConfig &cfg, const std::vector<uint8_t> &payload,
 
 bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 {
+	g_last_sync = 0;
 	if (!m_valid || len < m_sps * m_L * 10)
 		return false;
 
@@ -1093,6 +1097,7 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	// frames (or Walsh symbols) have been decoded.
 	g_span_start = bestp + bestph + (int)lroundf(bestd);
 	g_span_end = g_span_start;
+	g_last_sync = g_span_start;
 
 	// Estimate the carrier offset from the blocks of the preamble whose symbols are
 	// known: the nine-symbol Fixed word for the repeated form, or Fixed plus the Count
@@ -1961,9 +1966,15 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 
 // as appd_rx_process(), also reporting where the decoded block started and ended in the
 // supplied stream.  A streaming caller advances its buffer to consumed_samples.
+int appd_rx_last_sync(void)
+{
+	return g_last_sync;
+}
+
 bool appd_rx_process_ex(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out,
                         int &start_sample, int &consumed_samples)
 {
+	g_last_sync = 0;
 	g_span_start = 0;
 	g_span_end = 0;
 	const bool ok = appd_rx_process(s, len, cfg_out, bits_out);
