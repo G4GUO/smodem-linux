@@ -47,6 +47,7 @@ public:
 	bool configure(const BlockProfile &p);
 	const BlockProfile &profile() const { return m_profile; }
 	int block_bytes() const { return m_block_bytes; }
+	int block_bits() const { return m_block_bits; }
 	int block_samples() const { return m_block_samples; }
 
 	// Zero-pads a short block to block_bytes().  end_of_burst unkeys the transmitter
@@ -65,6 +66,7 @@ private:
 	WriteFn m_write;
 	bool    m_configured = false;
 	int     m_block_bytes = 0;
+	int     m_block_bits = 0;
 	int     m_block_samples = 0;
 	std::vector<fcmplx> m_buf;
 	long    m_decoded = 0;

@@ -209,3 +209,38 @@ the transfer size.
   200 ms budget stopped the loop from ever reading the samples that would have completed
   the block.  Reading now takes priority; the deadline only ends the wait when the source is
   dry and nothing more can be tried.
+
+## ARQ-facing interface
+
+`Modem` (`smodem/block/modem.h`) is the small surface an ARQ layer asked for; it wraps
+`BlockModem` and the receive thread:
+
+```cpp
+Modem m;
+m.configure({3, 6, I_M, CK_7});
+m.set_data_callback([&](const uint8_t *bits, size_t nbits) { ... });
+m.set_dcd_callback([&](bool on) { ... });       // DCD asserted / lost
+m.start_receive();                               // receive runs in its own thread
+
+long sent = m.transmit_data(buffer, length_in_bits);
+// null-stuffs to a whole number of interleaver blocks, keys, blocks until the
+// transmission has gone, unkeys; returns the bits sent (including stuffing),
+// or a negative ModemError.
+```
+
+- `transmit_data()` stuffs with zero bits, sends one burst per interleaver block with the
+  carrier held across them, and unkeys after the last.
+- The receive thread asserts DCD on the first decoded block and drops it after a block
+  period and a half with nothing decoded.
+- DCD is decode-based (a valid preamble and block), not an energy detector.
+
+Test: `tests/modem_api_test.cpp` (`make RADIO=0 modematest`), loopback:
+
+```
+block 6144 bits (768 bytes)
+transmit_data returned 12288 bits (payload 8192, stuffed by 4096)
+DCD asserted
+DCD lost
+dcd events 2, received 1536 bytes, 0 errors
+modem api: PASS
+```

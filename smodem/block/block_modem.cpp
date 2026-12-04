@@ -60,6 +60,7 @@ bool BlockModem::configure(const BlockProfile &p)
 	// source has no more to give.
 
 	m_profile = p;
+	m_block_bits = nbits;
 	m_block_bytes = nbits / 8;
 	m_block_samples = (pre_syms + block_syms) * sps;
 	m_buf.clear();

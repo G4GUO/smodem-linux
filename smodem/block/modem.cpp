@@ -1,0 +1,111 @@
+// modem.cpp : see modem.h.
+#include "stdafx.h"
+#include <stdint.h>
+#include <string.h>
+#include <stdio.h>
+#include <chrono>
+#include "mdefs.h"
+#include "tables.h"
+#include "radio.h"
+#include "modem.h"
+
+int Modem::configure(const ModemConfig &c)
+{
+	BlockProfile p;
+	p.bandwidth_khz = c.bandwidth_khz;
+	p.waveform_id = c.waveform_id;
+	p.interleaver = c.interleaver;
+	p.constraint_length = c.constraint_length;
+	if (!m_block.configure(p)) return MODEM_ERR_CONFIG;
+	if (m_block.block_bits() <= 0 || (m_block.block_bits() % 8) != 0) return MODEM_ERR_CONFIG;
+
+	// DCD drops after a block period and a half with nothing decoded.
+	const double period_s = (double)m_block.block_samples() /
+	                        ((double)sr_off[0][0] * (double)appd_rx_get_sps());
+	m_dcd_timeout_ms = (int)(1500.0 * period_s);
+
+#ifdef __RADIO__
+	// The radio by default: the transmitter writes straight to it, the receiver reads it.
+	m_block.set_io([](scmplx *s, int n) { return radioberry_receive_samples(s, n); },
+	               BlockModem::WriteFn());
+#endif
+	m_configured = true;
+	m_last_error = MODEM_OK;
+	return MODEM_OK;
+}
+
+long Modem::transmit_data(const uint8_t *buffer, size_t length_in_bits)
+{
+	if (!m_configured) return MODEM_ERR_STATE;
+	if (m_tx_busy.exchange(true)) return MODEM_ERR_BUSY;
+
+	const size_t bb = (size_t)m_block.block_bits();
+	if (bb == 0 || (bb % 8) != 0) { m_tx_busy = false; return MODEM_ERR_CONFIG; }
+
+	// Null-stuff the caller's bits up to a whole number of interleaver blocks.
+	const size_t nblocks = (length_in_bits == 0) ? 1 : (length_in_bits + bb - 1) / bb;
+	const size_t total = nblocks * bb;
+	std::vector<uint8_t> stuffed((total + 7) / 8, 0);
+	for (size_t i = 0; i < length_in_bits; i++)
+		if (buffer[i / 8] & (0x80u >> (i % 8)))
+			stuffed[i / 8] = (uint8_t)(stuffed[i / 8] | (0x80u >> (i % 8)));
+
+	// One burst per block (v1), carrier held to the end, then unkey.
+	long rc = (long)total;
+	for (size_t b = 0; b < nblocks; b++) {
+		const bool last = (b + 1 == nblocks);
+		std::vector<uint8_t> blk(stuffed.begin() + (long)(b * (bb / 8)),
+		                         stuffed.begin() + (long)((b + 1) * (bb / 8)));
+		if (!m_block.transmit_block(blk, last)) { rc = MODEM_ERR_TX; break; }
+	}
+	m_tx_busy = false;
+	m_last_error = (rc < 0) ? (int)rc : MODEM_OK;
+	return rc;
+}
+
+void Modem::start_receive()
+{
+	if (m_run.exchange(true)) return;
+	m_thread = std::thread(&Modem::rx_loop, this);
+}
+
+void Modem::stop_receive()
+{
+	if (!m_run.exchange(false)) return;
+	if (m_thread.joinable()) m_thread.join();
+	if (m_dcd_state.exchange(false))
+		if (m_dcd) m_dcd(false);
+}
+
+void Modem::rx_loop()
+{
+	auto last_block = std::chrono::steady_clock::now();
+	while (m_run.load()) {
+		std::optional<RxBlock> b = m_block.receive_block(std::chrono::milliseconds(200));
+		if (b) {
+			last_block = std::chrono::steady_clock::now();
+			if (!m_dcd_state.exchange(true))
+				if (m_dcd) m_dcd(true);
+			if (m_data) m_data(b->bytes.data(), (size_t)m_block.block_bits());
+			continue;
+		}
+		const long quiet = (long)std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now() - last_block).count();
+		if (m_dcd_state.load() && quiet > m_dcd_timeout_ms) {
+			m_dcd_state = false;
+			if (m_dcd) m_dcd(false);
+		}
+	}
+}
+
+const char *Modem::error_text(int e) const
+{
+	switch (e) {
+	case MODEM_OK: return "ok";
+	case MODEM_ERR_CONFIG: return "configuration rejected";
+	case MODEM_ERR_TX: return "transmission failed";
+	case MODEM_ERR_BUSY: return "a transmission is already in progress";
+	case MODEM_ERR_STATE: return "not configured";
+	default: return "unknown error";
+	}
+}

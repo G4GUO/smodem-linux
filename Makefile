@@ -75,7 +75,7 @@ OBJS        := $(SRCS:$(SRCDIR)/%.cpp=$(OBJDIR)/%.o) \
 DEPS        := $(OBJS:.o=.d)
 
 # --- rules -----------------------------------------------------------------
-.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest
+.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest
 
 all: $(BIN)
 
@@ -212,6 +212,14 @@ $(OBJDIR)/largetest: tests/large_transfer_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
 
 largetest: $(OBJDIR)/largetest
 	@./$(OBJDIR)/largetest
+
+# The ARQ-facing interface: transmit_data(buffer, bits) plus a receive thread with DCD.
+$(OBJDIR)/modematest: tests/modem_api_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
+	@echo "  CXX     tests/modem_api_test.cpp"
+	$(Q)$(CC) $(CXXFLAGS) tests/modem_api_test.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+modematest: $(OBJDIR)/modematest
+	@./$(OBJDIR)/modematest
 
 # Equaliser solver checks: constant and time-varying block least squares.
 $(OBJDIR)/eqtest: tests/eq_block_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
