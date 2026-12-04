@@ -249,3 +249,47 @@ DCD lost
 dcd events 2, received 1536 bytes, 0 errors
 modem api: PASS
 ```
+
+## Live two-radio test through the interface
+
+Program: `tests/air_test.cpp`, `make RADIO=1 airtest ARGS="<bw> <wn> <ilen> [bits]"`,
+with `SMODEM_TX_IP` and `SMODEM_RX_IP`.  One radio transmits through
+`transmit_data()`, the other receives in the interface's receive thread; no loopback.
+
+**Single block, WID 6 medium, 3 kHz:**
+
+```
+block 1 at 4.5 s: 8E 1C E1 C7
+sent 6144 bits, received 768 bytes in 1 blocks (expected 768), 2.9 s air, 4.2 s to decode
+air test: PASS
+```
+
+Zero bit errors; the payload matched byte for byte.
+
+**Two blocks, same profile:** the first block decodes, the second is unreliable.  With the
+carrier held across the boundary the second preamble often fails (`wid parse fail`); with
+`SMODEM_BLOCK_UNKEY=1` (a key-up per block) both blocks arrive, but the run then showed
+hundreds of bit errors, so the bench link itself was degraded at the time of the run
+(earlier soak runs on the same boards at 3 kHz gave 0/15360).
+
+### Finding: the receive path needs a sliding window
+
+- The decode thread must not also read the socket: a decode takes about a second, and while
+  it runs the radio's datagrams are dropped.  A dedicated reader thread feeding a ring fixes
+  the sample flow (it then runs at real time), but the decoder then needs about a second to
+  scan a whole growing buffer, so it falls behind and the ring drops samples.
+- `receive_block()` now attempts a decode only after half a block of new samples
+  (`m_last_attempt`), which bounds the scan rate but is not enough: the attempt still scans
+  the whole buffer.
+- The next step is a sliding window: attempt the decode on at most about one block plus a
+  margin of samples, dropping the front of the window between attempts.  Then the decode
+  cost is bounded and the ring never has to drop.
+
+### Radio layer changes this exposed
+
+- `rb_set_recv_timeout()` in the library, so a blocking receive returns 0 and a receive
+  thread can be cancelled; `radioberry_cancel_receive()` in radio.cpp checks that in the
+  sample loop.  Without it, `Modem::stop_receive()` hung in `recv`.
+- The reader thread and ring are behind `SMODEM_NO_READER` while the window work is
+  outstanding; the default is the reader (real-time flow), the air test runs with
+  `SMODEM_NO_READER=1` until the decoder keeps up.

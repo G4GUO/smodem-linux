@@ -221,6 +221,9 @@ int rb_wait(rb *r, int timeout_ms);
 
 /* Switch blocking mode for rb_read and rb_write: 1 blocking (the default), 0 not. */
 int rb_set_blocking(rb *r, int blocking);
+// Give receive() a timeout (milliseconds); a timed-out read returns 0, so a receive
+// thread can notice a cancellation request instead of blocking forever.
+int rb_set_recv_timeout(rb *r, int ms);
 
 /* Drain and discard anything already received: used after a rate change or after
  * transmitting, when the samples in flight belong to the old state. */

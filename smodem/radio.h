@@ -53,6 +53,8 @@ void radioberry_close(void);
 int  radioberry_set_sample_rate(double hz);
 // Select the radio sample rate (48/96/192/384 kHz); rebuilds both resamplers.
 int  radioberry_set_radio_rate(double hz);
+// Ask a blocked receive to return -1; used to stop a receive thread cleanly.
+void radioberry_cancel_receive(int on);
 
 // The two directions can run at different rates.  With five samples per symbol the
 // transmitter lands on 48 kHz itself, while the receiver still decimates from a

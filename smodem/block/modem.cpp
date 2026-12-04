@@ -50,10 +50,13 @@ long Modem::transmit_data(const uint8_t *buffer, size_t length_in_bits)
 		if (buffer[i / 8] & (0x80u >> (i % 8)))
 			stuffed[i / 8] = (uint8_t)(stuffed[i / 8] | (0x80u >> (i % 8)));
 
-	// One burst per block (v1), carrier held to the end, then unkey.
+	// One burst per block (v1), carrier held to the end, then unkey.  SMODEM_BLOCK_UNKEY
+	// unkeys between blocks instead, which gives every burst a clean key-up; use it when
+	// the held-carrier transition degrades the next preamble.
+	const bool unkey_each = getenv("SMODEM_BLOCK_UNKEY") != 0;
 	long rc = (long)total;
 	for (size_t b = 0; b < nblocks; b++) {
-		const bool last = (b + 1 == nblocks);
+		const bool last = unkey_each || (b + 1 == nblocks);
 		std::vector<uint8_t> blk(stuffed.begin() + (long)(b * (bb / 8)),
 		                         stuffed.begin() + (long)((b + 1) * (bb / 8)));
 		if (!m_block.transmit_block(blk, last)) { rc = MODEM_ERR_TX; break; }
@@ -66,13 +69,25 @@ long Modem::transmit_data(const uint8_t *buffer, size_t length_in_bits)
 void Modem::start_receive()
 {
 	if (m_run.exchange(true)) return;
+	// A dedicated reader drains the radio into a ring; the decode thread consumes it.
+	// SMODEM_NO_READER reads the radio directly from the decode thread instead.
+	if (!getenv("SMODEM_NO_READER"))
+		m_block.start_reader();
 	m_thread = std::thread(&Modem::rx_loop, this);
 }
 
 void Modem::stop_receive()
 {
 	if (!m_run.exchange(false)) return;
+#ifdef __RADIO__
+	// The receive thread may be inside a blocking radio read; ask it to return.
+	radioberry_cancel_receive(1);
+#endif
 	if (m_thread.joinable()) m_thread.join();
+	m_block.stop_reader();
+#ifdef __RADIO__
+	radioberry_cancel_receive(0);
+#endif
 	if (m_dcd_state.exchange(false))
 		if (m_dcd) m_dcd(false);
 }

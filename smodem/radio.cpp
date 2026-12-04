@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <vector>
 #include "mdefs.h"
+#include <atomic>
+#include <unistd.h>
 #include "radio.h"
 #include "resample.h"
 #include "radioberry.h"
@@ -62,6 +64,13 @@ static double env_double(const char *name, double dflt)
 
 // ---------------------------------------------------------------- lifecycle
 
+static std::atomic<int> m_rx_cancel{0};
+
+void radioberry_cancel_receive(int on)
+{
+    m_rx_cancel = on;
+}
+
 static void configure_ctx(rb *r, int tx_role)
 {
     rb_set_sample_rate(r, m_radio_rate);
@@ -109,7 +118,13 @@ int radioberry_open(void)
         }
         m_open_rx = 1;
         configure_ctx(&m_rb_rx, 0);
+        rb_set_recv_timeout(&m_rb_rx, 100);
     }
+
+    // One board does both directions: it keeps blocking reads, but the timeout still
+    // applies so the receive thread can be stopped.
+    if (m_same_board)
+        rb_set_recv_timeout(&m_rb_tx, 100);
 
     radioberry_set_tx_rate(m_tx_rate);
     radioberry_set_rx_rate(m_rx_rate);
@@ -335,6 +350,8 @@ int radioberry_receive_samples(scmplx *s, int len)
         return -1;
 
     while (m_rxfifo.size() - m_rxpos < (size_t)len * 2) {
+        if (m_rx_cancel.load())
+            return -1;
         // Radio samples needed for what is still owed, plus a margin for the filter.
         size_t owed   = (size_t)len * 2 - (m_rxfifo.size() - m_rxpos);
         int    need   = (int)((owed / 2) * m_rx.M() / (m_rx.L() ? m_rx.L() : 1)) + 64;
@@ -345,8 +362,11 @@ int radioberry_receive_samples(scmplx *s, int len)
             set_err("rb_read", (int)got);
             return (int)got;
         }
-        if (got == 0)
+        if (got == 0) {
+            // Nothing arrived within the receive timeout; let a cancel request land.
+            usleep(500);
             continue;
+        }
 
         // Compact the queue before growing it.
         if (m_rxpos > 0) {

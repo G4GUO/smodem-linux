@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -413,6 +414,19 @@ int rb_set_ptt_hold(rb *r, int hold)
     if (!r)
         return RB_ERR_ARG;
     r->ptt_hold = hold ? 1 : 0;
+    return RB_OK;
+}
+
+int rb_set_recv_timeout(rb *r, int ms)
+{
+    struct timeval tv;
+
+    if (!r || r->fd < 0)
+        return RB_ERR_CLOSED;
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+    if (setsockopt(r->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0)
+        return RB_ERR_SOCKET;
     return RB_OK;
 }
 

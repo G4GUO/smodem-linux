@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <algorithm>
 #include <thread>
+#include <condition_variable>
 #include "mdefs.h"
 #include "tables.h"
 #include "control.h"
@@ -70,16 +71,65 @@ bool BlockModem::configure(const BlockProfile &p)
 	return true;
 }
 
-// Pull samples from the source, run them through the receive front end, and append the
-// resulting rate-plan stream to m_buf.  Returns the number of source samples read.
+void BlockModem::start_reader()
+{
+	if (m_reader_run.exchange(true)) return;
+	m_reader = std::thread(&BlockModem::reader_loop, this);
+}
+
+void BlockModem::stop_reader()
+{
+	if (!m_reader_run.exchange(false)) return;
+	m_ring_cv.notify_all();
+	if (m_reader.joinable()) m_reader.join();
+}
+
+void BlockModem::reader_loop()
+{
+	std::vector<scmplx> tmp(R_SAMPLES);
+	while (m_reader_run.load()) {
+		const int n = m_read ? m_read(tmp.data(), R_SAMPLES) : 0;
+		if (n <= 0) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			continue;
+		}
+		{
+			std::lock_guard<std::mutex> lk(m_ring_mu);
+			const size_t add = (size_t)n;
+			if (m_ring.size() + add > m_ring_max) {
+				// The decoder is behind: drop the oldest samples and say so.
+				const size_t drop = m_ring.size() + add - m_ring_max;
+				m_ring.erase(m_ring.begin(), m_ring.begin() + (long)drop);
+				m_ring_drops.fetch_add((long)drop);
+			}
+			m_ring.insert(m_ring.end(), tmp.begin(), tmp.begin() + n);
+		}
+		m_ring_cv.notify_one();
+	}
+}
+
+// Take up to want samples from the ring (or the source directly), run them through the
+// receive front end, and append the resulting rate-plan stream to m_buf.
 int BlockModem::read_samples(int want)
 {
-	if (!m_read || want <= 0) return 0;
+	if (want <= 0) return 0;
 	// The receive front end processes at most R_SAMPLES at a time (its ring buffers are
 	// sized for it), so never hand it more.
 	if (want > R_SAMPLES) want = R_SAMPLES;
 	std::vector<scmplx> in((size_t)want);
-	const int n = m_read(in.data(), want);
+
+	int n = 0;
+	if (m_reader.joinable()) {
+		std::unique_lock<std::mutex> lk(m_ring_mu);
+		if (m_ring.empty())
+			m_ring_cv.wait_for(lk, std::chrono::milliseconds(5),
+			                   [&] { return !m_ring.empty() || !m_reader_run.load(); });
+		n = (int)std::min((size_t)want, m_ring.size());
+		for (int i = 0; i < n; i++) { in[(size_t)i] = m_ring.front(); m_ring.pop_front(); }
+	} else {
+		if (!m_read) return 0;
+		n = m_read(in.data(), want);
+	}
 	if (n <= 0) return 0;
 
 	g_collect = &m_buf;
@@ -131,13 +181,20 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 	const size_t keep = (size_t)m_block_samples;
 
 	for (;;) {
-		if (m_buf.size() >= need) {
+		// A failed attempt scans the whole buffer, which costs about a second.  Attempt
+		// again only after half a block of new samples, or the decode falls behind the
+		// stream and the ring starts dropping the bursts it has not looked at yet.
+		if (m_buf.size() >= need && m_buf.size() - m_last_attempt >= need / 2) {
+			m_last_attempt = m_buf.size();
 			MConfig parsed{};
 			int bo = 0, start = 0, consumed = 0;
 			g_bits.clear();
 			modem_set_output_hook(bit_hook);
 			const bool ok = appd_rx_process_ex(m_buf.data(), (int)m_buf.size(), parsed, bo,
 			                                   start, consumed);
+			if (getenv("SMODEM_BLOCK_DEBUG"))
+				fprintf(stderr, "block: attempt len=%zu start=%d consumed=%d ok=%d\n",
+				        m_buf.size(), start, consumed, (int)ok);
 			modem_set_output_hook(0);
 			if (ok && consumed > 0) {
 				RxBlock rb;
@@ -146,6 +203,7 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 				const size_t take = std::min((size_t)consumed, m_buf.size());
 				m_buf.erase(m_buf.begin(), m_buf.begin() + (long)take);
 				m_decoded++;
+				m_last_attempt = 0;
 				return rb;
 			}
 			m_failed++;

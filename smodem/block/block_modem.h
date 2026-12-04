@@ -14,7 +14,9 @@
 #define BLOCK_MODEM_H
 
 #include <stdint.h>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -55,11 +57,19 @@ public:
 	bool transmit_block(const std::vector<uint8_t> &block, bool end_of_burst);
 	std::optional<RxBlock> receive_block(std::chrono::milliseconds timeout);
 
+	// Optional reader thread: drains the sample source into a bounded ring so a slow
+	// decode cannot starve the socket.  Without it, receive_block() reads the source
+	// directly (used by the synchronous tests).
+	void start_reader();
+	void stop_reader();
+	long ring_drops() const { return m_ring_drops; }
+
 	long blocks_decoded() const { return m_decoded; }
 	long blocks_failed() const { return m_failed; }
 
 private:
 	int read_samples(int want);
+	void reader_loop();
 
 	BlockProfile m_profile;
 	ReadFn  m_read;
@@ -72,6 +82,15 @@ private:
 	long    m_decoded = 0;
 	long    m_failed = 0;
 	bool    m_padded = false;
+	size_t  m_last_attempt = 0;
+
+	std::thread m_reader;
+	std::atomic<bool> m_reader_run{false};
+	mutable std::mutex m_ring_mu;
+	std::condition_variable m_ring_cv;
+	std::deque<scmplx> m_ring;
+	size_t m_ring_max = 48000 * 8;      // eight seconds of samples
+	std::atomic<long> m_ring_drops{0};
 };
 
 #endif
