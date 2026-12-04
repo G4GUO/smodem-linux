@@ -64,7 +64,10 @@ bool BlockModem::configure(const BlockProfile &p)
 	m_block_bits = nbits;
 	m_block_bytes = nbits / 8;
 	m_block_samples = (pre_syms + block_syms) * sps;
+	// A preamble may be followed by many blocks; decode what the stream holds.
+	appd_rx_set_max_blocks(64);
 	m_buf.clear();
+	m_out.clear();
 	m_decoded = 0;
 	m_failed = 0;
 	m_configured = true;
@@ -147,8 +150,16 @@ static void pack_bits(const std::vector<unsigned char> &bits, std::vector<uint8_
 		if (bits[i]) out[i / 8] = (uint8_t)(out[i / 8] | (0x80u >> (i % 8)));
 }
 
-static std::vector<unsigned char> g_bits;
-static void bit_hook(const uint8_t *b, int n) { g_bits.assign(b, b + n); }
+// One decoded block's bits.  A preamble may be followed by several blocks, so the
+// demodulator calls this once per block and the service queues them.
+static std::vector<std::vector<uint8_t>> g_blocks;
+static void block_hook(const uint8_t *b, int n)
+{
+	std::vector<unsigned char> bits(b, b + n);
+	std::vector<uint8_t> bytes;
+	pack_bits(bits, bytes);
+	g_blocks.push_back(std::move(bytes));
+}
 
 bool BlockModem::transmit_block(const std::vector<uint8_t> &block, bool end_of_burst)
 {
@@ -173,6 +184,43 @@ bool BlockModem::transmit_block(const std::vector<uint8_t> &block, bool end_of_b
 	return ok;
 }
 
+bool BlockModem::transmit_blocks(const std::vector<uint8_t> &data, bool end_of_burst)
+{
+	if (!m_configured) return false;
+	if (data.size() % (size_t)m_block_bytes != 0) return false;   // whole blocks only
+
+	if (m_write) {
+		g_write = &m_write;
+		tx_sample_hook = tx_capture_hook;
+	}
+	MConfig cfg{};
+	if (!control_bw_from_khz(m_profile.bandwidth_khz, cfg.bw)) { tx_sample_hook = 0; g_write = 0; return false; }
+	cfg.wn = (Wn)m_profile.waveform_id;
+	cfg.ilen = (Ilen)m_profile.interleaver;
+	cfg.ck = (Ck)m_profile.constraint_length;
+	cfg.n = 0;
+	cfg.m = 1;
+
+	tx_conv_init();
+	tx_scrambler_init();
+	tx_init();
+	tx_config(cfg);
+	modem_set_tx_params(cfg);
+	tx_preamble();
+	tx_data_reset();
+	tx_data(const_cast<uint8_t *>(data.data()), (int)data.size());
+	tx_flush();
+	tx_sample_hook = 0;
+	g_write = 0;
+#ifdef __RADIO__
+	if (end_of_burst)
+		radioberry_got_to_receive();
+#else
+	(void)end_of_burst;
+#endif
+	return true;
+}
+
 std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeout)
 {
 	if (!m_configured) return std::nullopt;
@@ -185,29 +233,42 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 	// fixed, and slide it rather than letting the buffer grow without limit.
 	const size_t window = need + need / 8;
 	for (;;) {
+		// Already-decoded blocks waiting for the caller.
+		if (!m_out.empty()) {
+			RxBlock rb;
+			rb.profile = m_profile;
+			rb.bytes = std::move(m_out.front());
+			m_out.pop_front();
+			return rb;
+		}
+
 		// One attempt per quarter block of new samples: the search costs about half of
 		// that, so the decoder stays ahead of the radio.
 		if (m_buf.size() >= need && m_buf.size() - m_last_attempt >= need / 4) {
 			m_last_attempt = m_buf.size();
 			MConfig parsed{};
 			int bo = 0, start = 0, consumed = 0;
-			g_bits.clear();
-			modem_set_output_hook(bit_hook);
+			g_blocks.clear();
+			modem_set_output_hook(block_hook);
 			const bool ok = appd_rx_process_ex(m_buf.data(), (int)m_buf.size(), parsed, bo,
 			                                   start, consumed);
 			if (getenv("SMODEM_BLOCK_DEBUG"))
-				fprintf(stderr, "block: attempt len=%zu start=%d consumed=%d ok=%d\n",
-				        m_buf.size(), start, consumed, (int)ok);
+				fprintf(stderr, "block: attempt len=%zu start=%d consumed=%d ok=%d blocks=%zu\n",
+				        m_buf.size(), start, consumed, (int)ok, g_blocks.size());
 			modem_set_output_hook(0);
 			if (ok && consumed > 0) {
-				RxBlock rb;
-				rb.profile = m_profile;
-				pack_bits(g_bits, rb.bytes);
 				const size_t take = std::min((size_t)consumed, m_buf.size());
 				m_buf.erase(m_buf.begin(), m_buf.begin() + (long)take);
-				m_decoded++;
+				m_decoded += (long)g_blocks.size();
+				for (auto &b : g_blocks) m_out.push_back(std::move(b));
 				m_last_attempt = 0;
-				return rb;
+				if (!m_out.empty()) {
+					RxBlock rb;
+					rb.profile = m_profile;
+					rb.bytes = std::move(m_out.front());
+					m_out.pop_front();
+					return rb;
+				}
 			}
 			m_failed++;
 			const int lock = appd_rx_last_sync();

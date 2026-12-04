@@ -20,6 +20,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <thread>
 #include <optional>
 #include <vector>
 #include "mdefs.h"
@@ -55,6 +56,8 @@ public:
 	// Zero-pads a short block to block_bytes().  end_of_burst unkeys the transmitter
 	// after this block; consecutive blocks with false keep the carrier up.
 	bool transmit_block(const std::vector<uint8_t> &block, bool end_of_burst);
+	// One preamble followed by whole blocks: the continuous multi-block form.
+	bool transmit_blocks(const std::vector<uint8_t> &data, bool end_of_burst);
 	std::optional<RxBlock> receive_block(std::chrono::milliseconds timeout);
 
 	// Optional reader thread: drains the sample source into a bounded ring so a slow
@@ -79,6 +82,7 @@ private:
 	int     m_block_bits = 0;
 	int     m_block_samples = 0;
 	std::vector<fcmplx> m_buf;
+	std::deque<std::vector<uint8_t>> m_out;   // decoded blocks waiting for the caller
 	long    m_decoded = 0;
 	long    m_failed = 0;
 	bool    m_padded = false;

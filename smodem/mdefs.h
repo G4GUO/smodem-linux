@@ -183,6 +183,8 @@ bool appd_rx_process_ex(const fcmplx *s, int len, MConfig &cfg_out, int &bits_ou
                         int &start_sample, int &consumed_samples);
 // Where the last call locked (0 if it found no preamble), even when it returned false.
 int appd_rx_last_sync(void);
+// How many interleaver blocks may follow one preamble (default 1).
+void appd_rx_set_max_blocks(int n);
 void rx_config(MConfig cfg);
 
 // Rx stage A

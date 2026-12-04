@@ -50,17 +50,10 @@ long Modem::transmit_data(const uint8_t *buffer, size_t length_in_bits)
 		if (buffer[i / 8] & (0x80u >> (i % 8)))
 			stuffed[i / 8] = (uint8_t)(stuffed[i / 8] | (0x80u >> (i % 8)));
 
-	// One burst per block (v1).  Every burst is keyed and unkeyed: holding the carrier
-	// across blocks is cheaper but the inter-burst transition degrades the next preamble
-	// on this hardware, so that is opt-in with SMODEM_BLOCK_HOLD=1 until it is fixed.
-	const bool unkey_each = getenv("SMODEM_BLOCK_HOLD") == 0;
+	// One preamble, then every block: the continuous multi-block transmission.
 	long rc = (long)total;
-	for (size_t b = 0; b < nblocks; b++) {
-		const bool last = unkey_each || (b + 1 == nblocks);
-		std::vector<uint8_t> blk(stuffed.begin() + (long)(b * (bb / 8)),
-		                         stuffed.begin() + (long)((b + 1) * (bb / 8)));
-		if (!m_block.transmit_block(blk, last)) { rc = MODEM_ERR_TX; break; }
-	}
+	if (!m_block.transmit_blocks(stuffed, true))
+		rc = MODEM_ERR_TX;
 	m_tx_busy = false;
 	m_last_error = (rc < 0) ? (int)rc : MODEM_OK;
 	return rc;

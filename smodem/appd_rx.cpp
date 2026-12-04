@@ -36,6 +36,14 @@ static int g_span_end = 0;
 // Where the last search locked, even if the decode then failed: a caller can keep the
 // buffer from there and wait for the rest of the block instead of re-searching.
 static int g_last_sync = 0;
+// How many interleaver blocks one preamble may be followed by.  1 keeps the old
+// single-block behaviour; a larger value decodes a continuous multi-block transmission.
+static int m_max_blocks = 1;
+
+void appd_rx_set_max_blocks(int n)
+{
+	m_max_blocks = n;
+}
 
 // The receive chain's RRC output is at the rate plan's sps (2 or 5), not a fixed 2.
 void appd_rx_set_sps(int sps)
@@ -1448,6 +1456,17 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	// Optional second pass driven by the decoded payload (hard-information iteration).
 	const char *itenv = getenv("APPDRX_EQITER");
 	const int npass = (eq_requested && itenv && atoi(itenv) > 0) ? 2 : 1;
+
+	// One preamble can be followed by several interleaver blocks.  Each block is a
+	// fresh interleaver/deinterleaver ensemble, but the symbol timing and carrier state
+	// carry straight on from the previous block -- there is no second search.
+	const int maxblocks = (m_max_blocks > 0) ? m_max_blocks : 1;
+	const int sym_limit = (len - bestp - 3) / m_sps + 1;
+	int blocks_out = 0;
+	for (int blk = 0; blk < maxblocks; blk++) {
+	const int base_sym = pre_syms + blk * frames * (K + U);
+	if (base_sym + frames * (K + U) > sym_limit) break;
+	bool truncated = false;
 	std::vector<fcmplx> prior((size_t)frames * (size_t)U, fcmplx{0, 0});
 	std::vector<uint8_t> payload;
 	// CIR at the previous frame's probe, for a three-point (quadratic) fit across the
@@ -1459,7 +1478,7 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	for (int pass = 0; pass < npass; pass++) {
 	const fcmplx *fprior = pass ? prior.data() : 0;
 	llr.clear();
-	int sym = pre_syms;
+	int sym = base_sym;
 	bool have_prev = false;
 	// The three-probe fit pays off on the high-order QAM modes, whose decision
 	// regions are tight enough for the model error to matter; on PSK it only adds
@@ -1468,8 +1487,11 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	                       mode[m_wn] == M_64QAM || mode[m_wn] == M_256QAM);
 	const bool tq = getenv("APPDRX_EQTQ") ? atoi(getenv("APPDRX_EQTQ")) != 0 : qam_mode;
 	for (int f = 0; f < frames; f++) {
-		if (sym + K + U > (len - bestp - 3) / m_sps + 1)
-			return false;
+		if (sym + K + U > sym_limit) {
+			if (blk == 0) return false;
+			truncated = true;
+			break;
+		}
 
 		const fcmplx *pr = (ilen == I_L && f == long_frames - 1) ? aprobe : probe;
 
@@ -1960,8 +1982,15 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 		fprintf(stderr, "  (n=%ld)\n", g_evm_c[0]);
 		for (int b = 0; b < 8; b++) { g_evm_s[b] = 0; g_evm_c[b] = 0; }
 	}
-	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: decoded\n");
-	return true;
+	if (truncated) {
+		if (blocks_out == 0) return false;
+		break;
+	}
+	blocks_out++;
+	} // blk
+	bits_out = n * blocks_out;
+	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: decoded %d block(s)\n", blocks_out);
+	return blocks_out > 0;
 }
 
 // as appd_rx_process(), also reporting where the decoded block started and ended in the

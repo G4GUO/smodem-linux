@@ -21,7 +21,7 @@ static std::vector<fcmplx> g_rx;
 static void rxhook(fcmplx s) { g_rx.push_back(s); }
 
 static std::vector<unsigned char> g_bits;
-static void bithook(const uint8_t *b, int n) { g_bits.assign(b, b + n); }
+static void bithook(const uint8_t *b, int n) { g_bits.insert(g_bits.end(), b, b + n); }
 
 // Run the captured sample stream through the receive front end, exactly as the loopback
 // tests do, and keep the resulting fcmplx stream.
@@ -67,6 +67,7 @@ static int decode(const fcmplx *p, int n, MConfig &parsed, std::vector<unsigned 
 	appd_rx_init(cfg);
 
 	g_bits.clear();
+	appd_rx_set_max_blocks(64);      // a preamble may be followed by many blocks
 	modem_set_output_hook(bithook);
 	int bo = 0;
 	bool ok = appd_rx_process(p, n, parsed, bo);
