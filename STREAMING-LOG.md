@@ -321,3 +321,56 @@ several seconds old, so the constant phase and the CFO ramp it measures are stal
 inside each later block.  The fix is to carry the demodulator's own sync state (derotation
 phase, CFO, timing, symbol position) across blocks instead of re-deriving it from the stale
 preamble.
+
+## Handover: continuing the multi-block work (next session)
+
+State: the branch `streaming-modem` works up to **one preamble + 6 blocks** over the air
+(0 errors).  Twelve blocks fail from block 4 because the service re-attaches the *saved*
+preamble and re-derives the carrier state from it; by then the phase and CFO it measures
+are stale.
+
+The fix, in this order:
+
+1. In `appd_rx.cpp`, add
+
+   ```cpp
+   struct RxContState {
+       bool  armed = false;
+       int   bw = 0, wn = 0, ilen = 0, ck = 0;
+       float bestd = 0;        // fractional timing
+       float w_cfo = 0;        // CFO, radians per symbol
+       fcmplx derot = {1, 0};  // constant carrier phase
+       long  sym_base = 0;     // absolute symbol index at the continuation start
+   };
+   ```
+
+   Store it at the end of every successful `appd_rx_process()`: the profile, `bestd`,
+   `w_cfo`, `derot`, and `sym_base += frames * (K + U) * blocks_decoded`.
+
+2. Add the derotation base: `sym_at_d()` currently applies `-w_cfo * idx`; for a
+   continuation it must apply `-w_cfo * (idx + sym_base)` so the phase keeps running
+   across blocks.
+
+3. Split the prologue of `appd_rx_process()`: `bestp/bestph/bestd/derot/w_cfo/cfg/
+   pre_syms` are declared and set across the sync and preamble sections.  A continuation
+   call must skip those and enter the block loop with `bestp = bestph = 0`,
+   `pre_syms = 0`, and the stored state.  The cleanest is to move those declarations to
+   the top of the function, wrap the sync/preamble in `if (!cont) { ... }`, and add
+   `appd_rx_process_cont()` that sets the continuation flag.
+
+4. In `BlockModem::receive_block()`, delete `m_preamble` and the preamble re-attach
+   entirely.  After a decode, keep the unconsumed samples and call the continuation entry
+   first; fall back to a fresh search only when it returns false (end of transmission or a
+   new burst).
+
+5. Re-run, with the check that 12 blocks is clean and that a second transmission after a
+   gap is still acquired:
+
+   ```
+   make RADIO=0 blockloop            # 3 blocks, one preamble
+   make RADIO=0 modematest           # 2 blocks through the interface
+   make RADIO=1 airtest ARGS="3 5 2 36864"    # 12 blocks over the air
+   make RADIO=1 airtest ARGS="3 5 2 6144"     # single block, then a second run
+   ```
+
+Do not push until the user reviews the gate logs.
