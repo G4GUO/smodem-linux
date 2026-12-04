@@ -1,0 +1,74 @@
+// block_modem.h : a block-oriented modem service for a streaming caller.
+//
+// v1 of the streaming plan (STREAMING-MODEM-PLAN.md, Gate 4): one interleaver block per
+// transmission, each with its own preamble.  The service hides the single-block DSP:
+//
+//   BlockModem m;
+//   m.configure({3, 6, I_M, CK_7});
+//   m.transmit_block(bytes, true);                 // one burst
+//   auto rx = m.receive_block(std::chrono::seconds(5));
+//
+// Samples come from and go to a pair of callbacks, so the same code runs against the
+// radio (the defaults) and against an in-process loopback (the test).
+#ifndef BLOCK_MODEM_H
+#define BLOCK_MODEM_H
+
+#include <stdint.h>
+#include <chrono>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <vector>
+#include "mdefs.h"
+
+struct BlockProfile {
+	int bandwidth_khz = 3;
+	int waveform_id = 6;
+	int interleaver = I_M;          // I_S, I_M or I_L
+	int constraint_length = CK_7;   // CK_7 or CK_9
+};
+
+struct RxBlock {
+	BlockProfile profile;
+	std::vector<uint8_t> bytes;
+};
+
+class BlockModem {
+public:
+	// Pull up to n samples at the modem rate.  Return the number produced, 0 on timeout.
+	using ReadFn = std::function<int(scmplx *, int)>;
+	// Hand over captured transmit samples.  With no write callback the transmitter sends
+	// straight to the radio, as the command loop does.
+	using WriteFn = std::function<void(const scmplx *, int)>;
+
+	void set_io(ReadFn read, WriteFn write);
+
+	bool configure(const BlockProfile &p);
+	const BlockProfile &profile() const { return m_profile; }
+	int block_bytes() const { return m_block_bytes; }
+	int block_samples() const { return m_block_samples; }
+
+	// Zero-pads a short block to block_bytes().  end_of_burst unkeys the transmitter
+	// after this block; consecutive blocks with false keep the carrier up.
+	bool transmit_block(const std::vector<uint8_t> &block, bool end_of_burst);
+	std::optional<RxBlock> receive_block(std::chrono::milliseconds timeout);
+
+	long blocks_decoded() const { return m_decoded; }
+	long blocks_failed() const { return m_failed; }
+
+private:
+	int read_samples(int want);
+
+	BlockProfile m_profile;
+	ReadFn  m_read;
+	WriteFn m_write;
+	bool    m_configured = false;
+	int     m_block_bytes = 0;
+	int     m_block_samples = 0;
+	std::vector<fcmplx> m_buf;
+	long    m_decoded = 0;
+	long    m_failed = 0;
+};
+
+#endif

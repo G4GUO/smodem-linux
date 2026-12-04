@@ -19,7 +19,7 @@ OBJDIR      := obj
 SRCDIR      := smodem
 RB_DIR      ?= radioberry
 EXTRA_INC   :=
-SRCS        := $(wildcard $(SRCDIR)/*.cpp)
+SRCS        := $(wildcard $(SRCDIR)/*.cpp) $(wildcard $(SRCDIR)/*/*.cpp)
 CSRC        :=
 
 RADIO       ?= 1
@@ -75,7 +75,7 @@ OBJS        := $(SRCS:$(SRCDIR)/%.cpp=$(OBJDIR)/%.o) \
 DEPS        := $(OBJS:.o=.d)
 
 # --- rules -----------------------------------------------------------------
-.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest
+.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest
 
 all: $(BIN)
 
@@ -101,6 +101,7 @@ $(OBJDIR)/.config: FORCE | $(OBJDIR)
 $(OBJS): $(OBJDIR)/.config
 
 $(OBJDIR)/%.o: $(SRCDIR)/%.cpp | $(OBJDIR)
+	@mkdir -p $(dir $@)
 	@echo "  CXX     $<"
 	$(Q)$(CC) $(CXXFLAGS) -c $< -o $@
 
@@ -171,6 +172,38 @@ $(OBJDIR)/controltest: tests/control_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
 
 controltest: $(OBJDIR)/controltest
 	@./$(OBJDIR)/controltest
+
+# Multi-block loopback: one preamble for several blocks, and one preamble per block.
+$(OBJDIR)/blockloop: tests/block_loopback.cpp $(OBJS_NOMAIN) | $(OBJDIR)
+	@echo "  CXX     tests/block_loopback.cpp"
+	$(Q)$(CC) $(CXXFLAGS) tests/block_loopback.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+blockloop: $(OBJDIR)/blockloop
+	@./$(OBJDIR)/blockloop
+
+# Consumed-samples API: two bursts decoded by successive appd_rx_process_ex() calls.
+$(OBJDIR)/consumetest: tests/consume_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
+	@echo "  CXX     tests/consume_test.cpp"
+	$(Q)$(CC) $(CXXFLAGS) tests/consume_test.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+consumetest: $(OBJDIR)/consumetest
+	@./$(OBJDIR)/consumetest
+
+# Block service: 100 transmit/receive cycles through BlockModem, byte exact.
+$(OBJDIR)/blockservicetest: tests/block_service_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
+	@echo "  CXX     tests/block_service_test.cpp"
+	$(Q)$(CC) $(CXXFLAGS) tests/block_service_test.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+blockservicetest: $(OBJDIR)/blockservicetest
+	@./$(OBJDIR)/blockservicetest
+
+# Continuous receive worker: numbered blocks through a loopback, checked in order.
+$(OBJDIR)/streamtest: tests/stream_worker_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
+	@echo "  CXX     tests/stream_worker_test.cpp"
+	$(Q)$(CC) $(CXXFLAGS) tests/stream_worker_test.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+streamtest: $(OBJDIR)/streamtest
+	@./$(OBJDIR)/streamtest
 
 # Equaliser solver checks: constant and time-varying block least squares.
 $(OBJDIR)/eqtest: tests/eq_block_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)

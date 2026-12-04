@@ -177,6 +177,10 @@ extern fcmplx (*appd_oracle_hook)(int frame, int u);
 void appd_rx_set_sps(int sps);
 int  appd_rx_get_sps(void);
 bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out);
+// Same, also reporting where the decoded block started and how many samples it consumed,
+// so a streaming caller can advance its buffer past it.
+bool appd_rx_process_ex(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out,
+                        int &start_sample, int &consumed_samples);
 void rx_config(MConfig cfg);
 
 // Rx stage A

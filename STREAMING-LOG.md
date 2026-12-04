@@ -1,0 +1,163 @@
+# Streaming modem — gate log
+
+Plan: `STREAMING-MODEM-PLAN.md`. Baseline commit `e9e26e4`, branch `streaming-modem`.
+Host: 4-core x86-64 Linux, cmake 4.4.4, ninja 1.13.2, system g++.
+Nothing in this log has been pushed.
+
+## Gate 0 — baseline frozen
+
+### Builds
+
+| command | result |
+|---|---|
+| `cmake -S . -B build -G Ninja -DSMODEM_RADIO=ON && cmake --build build` | **OK**, 37/37, `build/smodem` |
+| `cmake -S . -B build-noradio -G Ninja -DSMODEM_RADIO=OFF && cmake --build build-noradio` | **OK**, 35/35 |
+
+Known warnings (pre-existing, radio-off build only, not addressed — the plan says not to
+fix unrelated faults):
+
+- `smodem/rx_stage_a.cpp:139` unused variable `sm`
+- `smodem/rx_walsh.cpp:52` unused variable `s`
+- `smodem/smodem.cpp:48` `g_rx_buff` defined but not used (used only under `__RADIO__`)
+
+### Existing tests (`make RADIO=0 ...`)
+
+| test | result |
+|---|---|
+| `eqtest` | **PASS** — constant CIR 0/256, time-varying true CIR 0/256, interpolated CIR 0/256, variance diagonal 1e-7 |
+| `controltest` | **PASS** — 16/16 (bandwidth, waveform) pairs, 64QAM 0/92160 |
+| `fectest` | **PASS** — FEC round trip: 1216 pass, 0 fail, 128 skipped |
+| `symtest` | **PASS** — symbol loopback: 1144 pass, 0 fail, 104 skipped |
+| `sampletest` | **PASS** — 1216 pass, 0 fail, 128 skipped |
+
+Raw log: `gate0_tests2.log`.  Gate 0 criterion met (both builds, all tests green or
+warnings documented).
+
+## Gate 1 — single-block path reproduced (PASS)
+
+1. **Loopback**: `make RADIO=0 controltest` → PASS, 16/16 pairs, zero payload errors
+   (see Gate 0).
+2. **Two radios** — `.33` transmits, `.23` receives, 3 kHz, WID 5, short interleave, K=7,
+   14.000 MHz, drive 0x40:
+
+   ```sh
+   SMODEM_TX_IP=10.168.1.33 SMODEM_RX_IP=10.168.1.23 ./build/smodem -c "soak 3 5 20 6"
+   ```
+
+   ```
+   soak: 20 bursts in 120.4 s, 20 decoded (20 clean), 0 undecoded,
+         0/15360 bit errors, BER 0
+   ```
+
+   Gate 1 criterion (20 consecutive single-block bursts at 3 kHz, zero bit errors) is met.
+
+## Gate 2 — multi-block behaviour (PASS, decision: one preamble per block)
+
+New test: `tests/block_loopback.cpp` (`make RADIO=0 blockloop`), profile 3 kHz, WID 6,
+medium interleave, 6144 bits (768 bytes) per block, 16 frames, 20 samples/symbol.
+
+**A. One preamble followed by 3 blocks** (the transmitter supports it):
+
+```
+A: one preamble + 3 blocks: 6144 bits decoded, 0 errors against block 1
+A: multi-block decode does not work (one block per preamble)
+```
+
+`appd_rx_process()` decodes exactly one block per preamble and ignores the rest. This is
+the expected behaviour from the code (it reads `frames` frames and returns), now measured.
+
+**B. One preamble per block**, three bursts concatenated and decoded at their offsets:
+
+```
+B: block 1 at sample 0: 6144 bits, 0 errors
+B: block 2 at sample 98560: 6144 bits, 0 errors
+B: block 3 at sample 197120: 6144 bits, 0 errors
+B: 3/3 blocks decoded exactly
+```
+
+**Overhead** at this profile: preamble 133.3 ms (10·L symbols), block 1920 ms
+(16 × 288 symbols), **6.5 %**.
+
+Decision for v1: **one preamble per block** (strategy 3.2). The per-block preamble costs
+6.5 % at 3 kHz WID 6 medium and less at higher bandwidths; a continuous multi-block
+receiver is a later phase.
+
+Next: Gate 3 (a consumed-samples API on the proven per-block decoder).
+
+## Gate 3 — consumed-samples API (PASS)
+
+`appd_rx_process_ex()` added alongside `appd_rx_process()`.  It reports `start_sample` (the
+first preamble symbol) and `consumed_samples` (up to the end of the last decoded frame).
+
+Test: `tests/consume_test.cpp` (`make RADIO=0 consumetest`) — two bursts concatenated, one
+preamble each, decoded by successive calls:
+
+```
+two bursts of 98560 samples each, capture 202752 samples
+call 1: buffer offset 0, start 161, consumed 98721, 6144 bits, 0 errors
+call 2: buffer offset 98721, start 768, consumed 99328, 6144 bits, 0 errors
+gate 3: PASS (walked 198049 samples of 202752, 2 bursts)
+```
+
+The second call starts at the first call's consumed offset and decodes the next burst with
+zero errors — no overlap, no loss.
+
+## Gate 4 — block service (PASS)
+
+New module `smodem/block/` (both build systems now include `smodem/*/*.cpp`):
+
+- `block_modem.h/.cpp`: `BlockModem` with `configure`, `block_bytes`, `block_samples`,
+  `transmit_block` (zero-pads a short block, one preamble per block) and
+  `receive_block(timeout)`.  Samples come from a read callback and the captured transmit
+  samples go to a write callback, so the radio and a loopback use the same code.
+- One defect found and fixed on the way: the receive front end's ring buffers are sized
+  `R_SAMPLES`, so the service must feed it at most that many samples per call (4096 caused
+  heap corruption).
+
+Test: `tests/block_service_test.cpp` (`make RADIO=0 blockservicetest`), 3 kHz WID 6 medium,
+100 blocks through an in-process loopback:
+
+```
+profile: 3 kHz WID 6 ilen 2, 768 bytes/block, 99328 samples/block
+100/100 blocks exact, 0 bad, 0 byte errors, 120.2 s total (1201.6 ms/block)
+mean transmit 23.7 ms, mean receive 1177.8 ms
+gate 4: PASS
+```
+
+## Gate 5 — continuous receive worker (PASS, 10-minute run pending confirmation)
+
+New `smodem/block/rx_worker.h/.cpp`: one thread runs `receive_block()` continuously and
+queues decoded blocks; the queue is bounded (16) and a full queue increments a drop counter
+instead of growing.
+
+Test: `tests/stream_worker_test.cpp` (`make RADIO=0 streamtest [seconds] [--fast]`), numbered
+payloads, sender paced to real time:
+
+```
+ran 31.2 s: sent 15, received 15, missing 0, duplicate/out-of-order 0, payload errors 0
+worker: decoded 15, dropped 0, queued 0
+gate 5: PASS
+```
+
+Throughput: one block (1.92 s of signal) decodes in about 0.7 s, i.e. the worker runs at
+roughly 2.7x the 3 kHz WID 6 medium block rate on this host.  In `--fast` mode the sender
+deliberately outruns it; the run then passes the integrity checks but leaves a backlog.
+
+**10-minute real-time run (Gate 5 criterion):**
+
+```
+ran 602.5 s: sent 291, received 290, missing 0, duplicate/out-of-order 0, payload errors 0
+worker: decoded 291, dropped 0, queued 1
+unacknowledged at the end: 1
+gate 5: PASS
+```
+
+The single unacknowledged block is the one in flight when the run ended.  No loss, no
+duplication, no payload error over 291 consecutive numbered blocks.
+
+## Scope note
+
+Gates 6-8 of the plan (ARQ integration, the socket daemon, the two-radio soak) belong to the
+ARQ task that is being developed separately; the modem side exposes `BlockModem` and
+`RxWorker` for it.  This branch stops after Gate 5.
+

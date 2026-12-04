@@ -1,0 +1,165 @@
+// block_modem.cpp : see block_modem.h.
+#include "stdafx.h"
+#include <stdint.h>
+#include <string.h>
+#include <stdio.h>
+#include <algorithm>
+#include <thread>
+#include "mdefs.h"
+#include "tables.h"
+#include "control.h"
+#include "radio.h"
+#include "block_modem.h"
+
+// Hooks are plain function pointers, so the active service is found through these.
+static const BlockModem::WriteFn *g_write = 0;
+static std::vector<fcmplx> *g_collect = 0;
+
+static void tx_capture_hook(const scmplx *s, int n)
+{
+	if (g_write && *g_write) (*g_write)(s, n);
+}
+
+static void collect_hook(fcmplx s)
+{
+	if (g_collect) g_collect->push_back(s);
+}
+
+void BlockModem::set_io(ReadFn read, WriteFn write)
+{
+	m_read = std::move(read);
+	m_write = std::move(write);
+}
+
+bool BlockModem::configure(const BlockProfile &p)
+{
+	MConfig cfg{};
+	if (!control_bw_from_khz(p.bandwidth_khz, cfg.bw)) return false;
+	if (p.waveform_id < 0 || p.waveform_id > 13) return false;
+	if (p.interleaver < I_S || p.interleaver > I_L) return false;
+	if (p.constraint_length != CK_7 && p.constraint_length != CK_9) return false;
+	cfg.wn = (Wn)p.waveform_id;
+	cfg.ilen = (Ilen)p.interleaver;
+	cfg.ck = (Ck)p.constraint_length;
+	cfg.n = 0;
+	cfg.m = 1;
+	if (!modem_verify_params(cfg)) return false;
+
+	const int nbits = iinfo[cfg.bw][cfg.wn][cfg.ilen].n_in_bits;
+	const int frames = iinfo[cfg.bw][cfg.wn][cfg.ilen].n_frames;
+	if (nbits <= 0 || frames <= 0) return false;
+
+	// The receive front end and the demodulator share one rate plan per bandwidth.
+	rx_config(cfg);
+	appd_rx_init(cfg);
+	const int sps = appd_rx_get_sps();
+	const int pre_syms = 2 * 5 * winpre[cfg.bw];   // single super-frame: Fixed + Count + WID
+	const int block_syms = frames * (ksym[cfg.bw][cfg.wn] + usym[cfg.bw][cfg.wn]);
+	// The decoder needs one probe past the last frame to place the block end, so the
+	// window it is handed must be the block plus that guard.
+	const int guard_syms = winpre[cfg.bw] + 8;
+
+	m_profile = p;
+	m_block_bytes = nbits / 8;
+	m_block_samples = (pre_syms + block_syms + guard_syms) * sps;
+	m_buf.clear();
+	m_decoded = 0;
+	m_failed = 0;
+	m_configured = true;
+	return true;
+}
+
+// Pull samples from the source, run them through the receive front end, and append the
+// resulting rate-plan stream to m_buf.  Returns the number of source samples read.
+int BlockModem::read_samples(int want)
+{
+	if (!m_read || want <= 0) return 0;
+	// The receive front end processes at most R_SAMPLES at a time (its ring buffers are
+	// sized for it), so never hand it more.
+	if (want > R_SAMPLES) want = R_SAMPLES;
+	std::vector<scmplx> in((size_t)want);
+	const int n = m_read(in.data(), want);
+	if (n <= 0) return 0;
+
+	g_collect = &m_buf;
+	rx_stage2_hook = collect_hook;
+	rx_pre_samples(in.data(), n);
+	rx_stage2_hook = 0;
+	g_collect = 0;
+	return n;
+}
+
+static void pack_bits(const std::vector<unsigned char> &bits, std::vector<uint8_t> &out)
+{
+	out.assign((bits.size() + 7) / 8, 0);
+	for (size_t i = 0; i < bits.size(); i++)
+		if (bits[i]) out[i / 8] = (uint8_t)(out[i / 8] | (0x80u >> (i % 8)));
+}
+
+static std::vector<unsigned char> g_bits;
+static void bit_hook(const uint8_t *b, int n) { g_bits.assign(b, b + n); }
+
+bool BlockModem::transmit_block(const std::vector<uint8_t> &block, bool end_of_burst)
+{
+	if (!m_configured) return false;
+	std::vector<uint8_t> b = block;
+	if ((int)b.size() < m_block_bytes) b.resize((size_t)m_block_bytes, 0);  // tx_data cannot encode a partial block
+
+	if (m_write) {
+		g_write = &m_write;
+		tx_sample_hook = tx_capture_hook;
+	}
+	const bool ok = control_tx_ilen(m_profile.bandwidth_khz, m_profile.waveform_id,
+	                                m_profile.interleaver, b.data(), (int)b.size());
+	tx_sample_hook = 0;
+	g_write = 0;
+#ifdef __RADIO__
+	if (ok && end_of_burst)
+		radioberry_got_to_receive();
+#else
+	(void)end_of_burst;
+#endif
+	return ok;
+}
+
+std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeout)
+{
+	if (!m_configured) return std::nullopt;
+	const auto deadline = std::chrono::steady_clock::now() + timeout;
+	const size_t need = (size_t)m_block_samples;
+	const size_t keep = (size_t)m_block_samples;
+
+	for (;;) {
+		if (m_buf.size() >= need) {
+			MConfig parsed{};
+			int bo = 0, start = 0, consumed = 0;
+			g_bits.clear();
+			modem_set_output_hook(bit_hook);
+			const bool ok = appd_rx_process_ex(m_buf.data(), (int)m_buf.size(), parsed, bo,
+			                                   start, consumed);
+			modem_set_output_hook(0);
+			if (ok && consumed > 0) {
+				RxBlock rb;
+				rb.profile = m_profile;
+				pack_bits(g_bits, rb.bytes);
+				const size_t take = std::min((size_t)consumed, m_buf.size());
+				m_buf.erase(m_buf.begin(), m_buf.begin() + (long)take);
+				m_decoded++;
+				return rb;
+			}
+			m_failed++;
+			// Nothing decoded: keep the tail (it may hold the start of the next burst)
+			// and let the caller feed more.
+			if (m_buf.size() > 2 * keep)
+				m_buf.erase(m_buf.begin(), m_buf.begin() + (long)keep);
+		}
+		if (std::chrono::steady_clock::now() >= deadline) return std::nullopt;
+
+		// R_SAMPLES per call, the size the receive front end's buffers are built for.
+		const int want = R_SAMPLES;
+		if (read_samples(want) <= 0) {
+			// A source with nothing ready: wait briefly rather than spin.
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+	}
+}

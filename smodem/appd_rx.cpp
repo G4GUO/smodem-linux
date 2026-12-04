@@ -29,6 +29,11 @@ static int  m_sps = 2;   // samples per symbol in the supplied stream
 static double g_evm_s[8];
 static long   g_evm_c[8];
 
+// Where the last decode started and where it ended, in samples of the supplied stream.
+// appd_rx_process_ex() reports these so a streaming caller can advance its buffer.
+static int g_span_start = 0;
+static int g_span_end = 0;
+
 // The receive chain's RRC output is at the rate plan's sps (2 or 5), not a fixed 2.
 void appd_rx_set_sps(int sps)
 {
@@ -1084,6 +1089,11 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	};
 	auto sym_at = [&](int idx) -> fcmplx { return sym_at_d(idx, bestd); };
 
+	// The first preamble symbol sits at this sample; the end is filled in once the
+	// frames (or Walsh symbols) have been decoded.
+	g_span_start = bestp + bestph + (int)lroundf(bestd);
+	g_span_end = g_span_start;
+
 	// Estimate the carrier offset from the blocks of the preamble whose symbols are
 	// known: the nine-symbol Fixed word for the repeated form, or Fixed plus the Count
 	// section (zero for a single super-frame).  Each block gives one phase, and the
@@ -1337,6 +1347,7 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 			sym += nchips;
 		}
 		if ((int)wllr.size() != depth) return false;
+		g_span_end = g_span_start + sym * m_sps;
 
 		cfg_out = cfg;
 		cfg_out.bw = (Bw)m_bw;
@@ -1890,6 +1901,8 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 			}
 		}
 		sym += U;
+		// The end of the last decoded frame, in samples of the supplied stream.
+		g_span_end = g_span_start + sym * m_sps;
 	}
 
 	if ((int)llr.size() != depth) {
@@ -1944,4 +1957,17 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	}
 	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: decoded\n");
 	return true;
+}
+
+// as appd_rx_process(), also reporting where the decoded block started and ended in the
+// supplied stream.  A streaming caller advances its buffer to consumed_samples.
+bool appd_rx_process_ex(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out,
+                        int &start_sample, int &consumed_samples)
+{
+	g_span_start = 0;
+	g_span_end = 0;
+	const bool ok = appd_rx_process(s, len, cfg_out, bits_out);
+	start_sample = g_span_start;
+	consumed_samples = g_span_end;
+	return ok;
 }

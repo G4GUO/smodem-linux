@@ -27,7 +27,7 @@ set(SMODEM_RB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/radioberry"
     CACHE PATH "Directory holding radioberry.c and radioberry.h")
 set(SMODEM_NATIVE OFF CACHE BOOL "Build with -march=native")
 
-file(GLOB SMODEM_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/smodem/*.cpp)
+file(GLOB_RECURSE SMODEM_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/smodem/*.cpp)
 
 if(SMODEM_RADIO)
     if(NOT EXISTS ${SMODEM_RB_DIR}/radioberry.c)
