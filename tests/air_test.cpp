@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <thread>
@@ -149,6 +150,21 @@ int main(int argc, char **argv)
 		printf("payload: %zu bit errors of %zu (BER %.2e), first at %ld; stuffing: %zu non-zero\n",
 		       bit_errors, payload_bits, (double)bit_errors / (double)payload_bits,
 		       first_bad == (size_t)-1 ? (long)-1 : (long)first_bad, stuff_errors);
+		// Per-block error map: a single bad block, a run of them, or an ordering error
+		// each look different here, which localises a continuation fault quickly.
+		for (size_t b = 0; b < expect * 8 / block_bits; b++) {
+			const size_t lo = b * block_bits;
+			const size_t hi = std::min(lo + block_bits, payload_bits);
+			size_t be = 0, first = (size_t)-1;
+			for (size_t i = lo; i < hi; i++) {
+				const int want = (payload[i / 8] >> (7 - (i % 8))) & 1;
+				const int got = (received[i / 8] >> (7 - (i % 8))) & 1;
+				if (want != got) { if (first == (size_t)-1) first = i; be++; }
+			}
+			if (be)
+				printf("  block %zu: %zu of %zu bits wrong, first at %ld\n",
+				       b + 1, be, hi - lo, first == (size_t)-1 ? -1L : (long)(first - lo));
+		}
 		if (bit_errors || stuff_errors) err++;
 	}
 	printf("DCD: %d assertions, %d losses\n", dcd_on, dcd_off);

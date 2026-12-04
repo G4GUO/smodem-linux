@@ -138,8 +138,11 @@ void tx_frames_config(MConfig cfg) {
 	m_k_per_frame      = ksym[cfg.bw][cfg.wn];
 	m_frames_per_block = iinfo[cfg.bw][cfg.wn][cfg.ilen].n_frames;
 	m_interleave       = cfg.ilen;
-	// Use the LONG Interleave length for the boundry (all interleaves)
-    m_frame_boundry    = iinfo[cfg.bw][cfg.wn][I_L].n_frames;
+	// D.5.2.2 places the rotated probe before the last frame of a LONG interleaver
+	// block only.  Coordinates are counted in that block's frames, so a medium or short
+	// block must have no boundry at all: with the long length it would otherwise fire
+	// partway through every fourth medium block of a multi-block burst.
+	m_frame_boundry    = (cfg.ilen == I_L) ? iinfo[cfg.bw][cfg.wn][I_L].n_frames : 0;
 
 	send_frames = tx_non_walsh_frames;
 

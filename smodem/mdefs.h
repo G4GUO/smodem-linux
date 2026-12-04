@@ -181,6 +181,16 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out);
 // so a streaming caller can advance its buffer past it.
 bool appd_rx_process_ex(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out,
                         int &start_sample, int &consumed_samples);
+// Decode the block that continues the burst the previous successful call decoded, without
+// searching for a preamble again.  The caller's buffer must start where that call's
+// consumed_samples ended; the call fails if no continuation is armed or the burst is gone.
+bool appd_rx_process_cont_ex(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out,
+                             int &start_sample, int &consumed_samples);
+// Whether a successful call left a continuation for appd_rx_process_cont_ex().
+bool appd_rx_cont_armed(void);
+// Forget the continuation: the caller moved its buffer origin, so the stored sample
+// positions no longer describe it.
+void appd_rx_cont_clear(void);
 // Where the last call locked (0 if it found no preamble), even when it returned false.
 int appd_rx_last_sync(void);
 // How many interleaver blocks may follow one preamble (default 1).

@@ -45,6 +45,25 @@ void appd_rx_set_max_blocks(int n)
 	m_max_blocks = n;
 }
 
+// The demodulator's own timing and carrier state, carried from the block that just
+// decoded to the one that follows it in the same burst.  A burst has one preamble, so a
+// receiver that re-acquired for every block would have to search again and re-derive this
+// state from a preamble that is no longer being received; carrying it continues the block
+// chain from exactly where the previous block ended.
+struct RxContState {
+	bool    armed = false;
+	int     bw = 0, wn = 0, ilen = 0, ck = 0;
+	float   bestd = 0.0f;           // fractional symbol timing at the buffer's sample 0
+	float   w_cfo = 0.0f;           // carrier offset, radians per symbol
+	fcmplx  derot = {1.0f, 0.0f};   // carrier phase at the preamble's first symbol
+	double  sym_base = 0.0;         // symbols from that preamble to the buffer's sample 0
+};
+static RxContState g_cont;
+
+bool appd_rx_cont_armed(void) { return g_cont.armed; }
+
+void appd_rx_cont_clear(void) { g_cont.armed = false; }
+
 // The receive chain's RRC output is at the rate plan's sps (2 or 5), not a fixed 2.
 void appd_rx_set_sps(int sps)
 {
@@ -71,6 +90,9 @@ static fcmplx cconj(const fcmplx &a)
 
 void appd_rx_init(MConfig cfg)
 {
+	// A different configuration starts a new stream; the old state's sample positions
+	// and profile no longer describe it.
+	g_cont.armed = false;
 	m_bw = cfg.bw;
 	m_P  = cfg.m;
 	m_wn = cfg.wn;
@@ -109,6 +131,10 @@ static int channel_dibit(const fcmplx *r, int L, const uint8_t *pn, int pn_start
 // two samples per symbol, so the wanted instant generally falls between samples.
 static fcmplx interp(const fcmplx *s, int len, float idx)
 {
+	// The cubic needs a sample on each side.  Clamp the instant rather than the base
+	// index, so a symbol at the very start of the buffer still reads the first sample
+	// instead of a position one sample late.
+	if (idx < 1.0f) idx = 1.0f;
 	int k = (int)floorf(idx);
 	float t = idx - (float)k;
 	if (k < 1) k = 1;
@@ -824,12 +850,69 @@ static bool eq_reencode(const MConfig &cfg, const std::vector<uint8_t> &payload,
 	return true;
 }
 
-bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
+// cont = decode the next block of the burst the armed state describes, instead of
+// searching for a preamble.  The buffer starts at the previous call's consumed_samples.
+static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out,
+                                 bool cont)
 {
 	g_last_sync = 0;
+	g_span_start = 0;
+	g_span_end = 0;
 	if (!m_valid || len < m_sps * m_L * 10)
 		return false;
 
+	// A search starts a new decision about the burst, so any continuation from before it
+	// no longer describes the buffer.
+	if (!cont) g_cont.armed = false;
+
+	// Symbol grid and carrier state: a search fills them from the preamble, a
+	// continuation takes them from the block that just decoded.  sym_base is the absolute
+	// symbol index (counted from the preamble's first symbol) of this buffer's symbol 0,
+	// so the carrier ramp keeps running across blocks instead of restarting.
+	int bestp = 0, bestph = 0;
+	float bestd = 0.0f;
+	fcmplx derot = {1.0f, 0.0f};
+	float w_cfo = 0.0f;
+	double sym_base = 0.0;
+	int pre_syms = 0;
+	int count = 0;
+	MConfig cfg{};
+	cfg.bw = (Bw)m_bw;
+
+	auto sym_at_d = [&](int idx, float d) -> fcmplx {
+		fcmplx r = cmul(interp(s, len, (float)(bestp + m_sps * idx + bestph) + d), derot);
+		if (w_cfo != 0.0f) {
+			// Double precision: sym_base grows with the burst, and a float there would
+			// quantise the phase ramp well before the end of a long transmission.
+			const double a = -(double)w_cfo * ((double)idx + sym_base);
+			const float c = cosf((float)a), sn = sinf((float)a);
+			fcmplx q;
+			q.re = r.re * c - r.im * sn;
+			q.im = r.re * sn + r.im * c;
+			r = q;
+		}
+		return r;
+	};
+	auto sym_at = [&](int idx) -> fcmplx { return sym_at_d(idx, bestd); };
+
+	if (cont) {
+		if (!g_cont.armed || g_cont.bw != m_bw)
+			return false;
+		// Waveform 0 carries no mini-probes and has its own block form, so a new burst
+		// has to find it again rather than continue it.
+		if (g_cont.wn == WN_0 || g_cont.wn >= 14 || g_cont.ilen < 0 || g_cont.ilen >= 4)
+			return false;
+		bestd = g_cont.bestd;
+		derot = g_cont.derot;
+		w_cfo = g_cont.w_cfo;
+		sym_base = g_cont.sym_base;
+		cfg.wn = (Wn)g_cont.wn;
+		cfg.ilen = (Ilen)g_cont.ilen;
+		cfg.ck = (Ck)g_cont.ck;
+		// This buffer's first sample is the continuation point itself.
+		g_span_start = 0;
+		g_last_sync = 0;
+	} else {
 	// Expected Fixed section: di-bit 3 with the fixed PN sequence.
 	std::vector<fcmplx> ref((size_t)m_L);
 	for (int i = 0; i < m_L; i++) {
@@ -878,7 +961,8 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	const int span = (m_P > 1 ? 4 * 18 : 12) * m_L * m_sps;       // four super-frames
 	if (p_burst + span < limit) limit = p_burst + span;
 	float best = 0;
-	int bestp = -1, bestph = 0;
+	bestp = -1;
+	bestph = 0;
 	fcmplx bestcorr = {0, 0};
 	for (int p = 0; p < limit; p++) {
 		fcmplx acc0 = {0, 0};
@@ -1054,7 +1138,7 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	// section.  Without this the data symbols are sliced at a half-sample offset:
 	// the correlation still peaks, but the constellation points are attenuated and
 	// rotated by ISI.
-	float bestd = 0.0f;
+	bestd = 0.0f;
 	{
 		float bestn = 0.0f;
 		const std::vector<fcmplx> &refu = use_multi ? ref2 : ref;
@@ -1081,25 +1165,12 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	// Remove the carrier phase measured on the Fixed section at the refined timing.
 	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: bestd=%.3f\n", bestd);
 	float th = atan2f(bestcorr.im, bestcorr.re);
-	fcmplx derot = { cosf(th), -sinf(th) };
+	derot.re = cosf(th);
+	derot.im = -sinf(th);
 	// Carrier frequency offset, radians per symbol; estimated below from the known
 	// preamble blocks and applied as a ramp on top of the constant derotation.
-	float w_cfo = 0.0f;
+	w_cfo = 0.0f;
 	float w_est = 0.0f;   // candidate offset, applied only if the plain read fails
-
-	auto sym_at_d = [&](int idx, float d) -> fcmplx {
-		fcmplx r = cmul(interp(s, len, (float)(bestp + m_sps * idx + bestph) + d), derot);
-		if (w_cfo != 0.0f) {
-			const float a = -w_cfo * (float)idx;
-			const float c = cosf(a), sn = sinf(a);
-			fcmplx q;
-			q.re = r.re * c - r.im * sn;
-			q.im = r.re * sn + r.im * c;
-			r = q;
-		}
-		return r;
-	};
-	auto sym_at = [&](int idx) -> fcmplx { return sym_at_d(idx, bestd); };
 
 	// The first preamble symbol sits at this sample; the end is filled in once the
 	// frames (or Walsh symbols) have been decoded.
@@ -1159,10 +1230,8 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 		}
 	}
 
-	MConfig cfg{};
-	cfg.bw = (Bw)m_bw;
-	int count = 0;
-	int pre_syms = 0;
+	count = 0;
+	pre_syms = 0;
 	// A real oscillator offset spoils the preamble read; a fading channel's Doppler
 	// looks like a small offset but is not one, and "correcting" it costs more than it
 	// saves.  Try the read plain first and only apply the estimate if that fails.
@@ -1267,6 +1336,7 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	};
 	if (!read_preamble_section()) return false;
 	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: wid wn=%d ilen=%d ck=%d count=%d\n", cfg.wn, cfg.ilen, cfg.ck, count);
+	}   // !cont
 
 	// The format must name a mode this receiver can demodulate.
 	const int wn = cfg.wn, ilen = cfg.ilen;
@@ -1389,7 +1459,7 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	// causal and rises once the leading path is pushed negative, so the alignment is
 	// the first offset that fits well -- used only when the sync position itself does
 	// not fit, which leaves an already-aligned grid (and a noiseless one) untouched.
-	{
+	if (!cont) {
 		const int maxoff = 10 * m_sps;            // covers 4.5 ms of delay spread
 		std::vector<float> s2v((size_t)(maxoff + 1), 1e30f);
 		fcmplx hv[EQ_MAX_TAPS];
@@ -1429,6 +1499,12 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 		}
 	}
 
+	// The reported start is the symbol grid's, not the preamble's: the next call's buffer
+	// begins exactly at the sample this call reports as consumed, and a continuation
+	// demodulates from that grid without a second search.
+	g_span_start = bestp + bestph + (int)lroundf(bestd);
+	g_span_end = g_span_start;
+
 	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: K=%d U=%d frames=%d n=%d depth=%d symsz=%d\n", K, U, frames, n, depth, bits_per_sym);
 	const int long_frames = iinfo[m_bw][wn][I_L].n_frames;
 	fcmplx *map = 0;
@@ -1464,9 +1540,11 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	const int sym_limit = (len - bestp - 3) / m_sps + 1;
 	int blocks_out = 0;
 	for (int blk = 0; blk < maxblocks; blk++) {
+	const int span_end_before = g_span_end;   // the previous block's end
 	const int base_sym = pre_syms + blk * frames * (K + U);
 	if (base_sym + frames * (K + U) > sym_limit) break;
 	bool truncated = false;
+	bool burst_lost = false;     // the probe says the transmission ended inside this block
 	std::vector<fcmplx> prior((size_t)frames * (size_t)U, fcmplx{0, 0});
 	std::vector<uint8_t> payload;
 	// CIR at the previous frame's probe, for a three-point (quadratic) fit across the
@@ -1499,8 +1577,11 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 		// filter group delay).  The probe is known, so measure the best fractional
 		// sampling instant for this frame before demodulating it.
 		float fd = bestd;
+		// Known probe against the received symbols: on a continuing burst it is the only
+		// evidence that the transmission is still there, so the first frame of a
+		// continuation rejects a burst that has ended instead of decoding noise.
+		float bn = -1.0f;
 		{
-			float bn = -1.0f;
 			for (float d = bestd - 1.5f; d <= bestd + 1.5f; d += 0.05f) {
 				fcmplx acc = {0, 0};
 				float en = 0;
@@ -1515,6 +1596,17 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 				if (norm > bn) { bn = norm; fd = d; }
 			}
 			if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: frame %d timing %.3f (norm %.3f)\n", f, fd, bn);
+			// The first block of a search is validated by the sync itself; every later
+			// block -- and every continuation -- rests on the probe, so a burst that
+			// ended here is recognised before any bits are emitted.
+			if ((cont || blk > 0) && f == 0 && bn < 0.35f) {
+				if (getenv("APPDRX_DEBUG"))
+					fprintf(stderr, "appd_rx: burst lost before block %d (probe norm %.3f)\n",
+					        blk + 1, bn);
+				burst_lost = true;
+				truncated = true;
+				break;
+			}
 		}
 
 		// Known probe samples at this frame's timing, and the one-tap estimate the
@@ -1931,6 +2023,9 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 		// The end of the last decoded frame, in samples of the supplied stream.
 		g_span_end = g_span_start + sym * m_sps;
 	}
+	// The probe said the transmission ended inside this block: stop the block loop and
+	// keep the blocks that did decode.
+	if (burst_lost) break;
 
 	if ((int)llr.size() != depth) {
 		if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: llr=%zu depth=%d\n", llr.size(), depth);
@@ -1984,11 +2079,28 @@ bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 	}
 	if (truncated) {
 		if (blocks_out == 0) return false;
+		// The buffer ended inside a block: hand the caller the end of the last whole one
+		// so its next buffer starts on a block boundary.
+		g_span_end = span_end_before;
 		break;
 	}
 	blocks_out++;
 	} // blk
 	bits_out = n * blocks_out;
+	if (blocks_out > 0) {
+		g_cont.armed = true;
+		g_cont.bw = m_bw;
+		g_cont.wn = wn;
+		g_cont.ilen = ilen;
+		g_cont.ck = cfg.ck;
+		// A continuation buffer starts at the reported consumed sample, so its fractional
+		// timing is measured from there.  A search reports the rounded symbol time as its
+		// start, so only the remainder of its fraction carries into the next buffer.
+		g_cont.bestd = cont ? bestd : bestd - (float)lroundf(bestd);
+		g_cont.w_cfo = w_cfo;
+		g_cont.derot = derot;
+		g_cont.sym_base = sym_base + (double)(g_span_end - g_span_start) / (double)m_sps;
+	}
 	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: decoded %d block(s)\n", blocks_out);
 	return blocks_out > 0;
 }
@@ -2006,7 +2118,26 @@ bool appd_rx_process_ex(const fcmplx *s, int len, MConfig &cfg_out, int &bits_ou
 	g_last_sync = 0;
 	g_span_start = 0;
 	g_span_end = 0;
-	const bool ok = appd_rx_process(s, len, cfg_out, bits_out);
+	const bool ok = appd_rx_process_impl(s, len, cfg_out, bits_out, false);
+	start_sample = g_span_start;
+	consumed_samples = g_span_end;
+	return ok;
+}
+
+bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
+{
+	return appd_rx_process_impl(s, len, cfg_out, bits_out, false);
+}
+
+// Decode the block that continues the armed burst; the buffer starts at the previous
+// successful call's consumed_samples.
+bool appd_rx_process_cont_ex(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out,
+                             int &start_sample, int &consumed_samples)
+{
+	g_last_sync = 0;
+	g_span_start = 0;
+	g_span_end = 0;
+	const bool ok = appd_rx_process_impl(s, len, cfg_out, bits_out, true);
 	start_sample = g_span_start;
 	consumed_samples = g_span_end;
 	return ok;

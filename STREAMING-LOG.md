@@ -315,62 +315,93 @@ payload: 780 bit errors of 36864 (BER 2.12e-02), first at 21707
 air test: FAIL
 ```
 
-Six blocks are clean; at twelve, errors start in block four.  The cause is the carrier
-state: the service re-syncs each continuation on the *saved* preamble, which is by then
-several seconds old, so the constant phase and the CFO ramp it measures are stale and drift
-inside each later block.  The fix is to carry the demodulator's own sync state (derotation
-phase, CFO, timing, symbol position) across blocks instead of re-deriving it from the stale
-preamble.
+Six blocks are clean; at twelve, errors start in block four.  That first diagnosis blamed
+the carrier state -- the service re-syncing each continuation on the *saved* preamble --
+and proposed carrying the demodulator's own sync state across blocks.  The next session
+found the real cause in the transmitter (see "Multi-block continuation" below); both
+changes are now in.
 
-## Handover: continuing the multi-block work (next session)
+## Multi-block continuation (second session)
 
-State: the branch `streaming-modem` works up to **one preamble + 6 blocks** over the air
-(0 errors).  Twelve blocks fail from block 4 because the service re-attaches the *saved*
-preamble and re-derives the carrier state from it; by then the phase and CFO it measures
-are stale.
+The six-versus-twelve-block result was measured again and reproduced exactly, in loopback as
+well as over the air: one preamble plus twelve medium blocks gave bad blocks 4, 8 and 12,
+each losing about a quarter of its bits from roughly frame 2 onwards.  A single
+`appd_rx_process()` call over the whole captured burst -- no service, no continuation, one
+geometry for every block -- showed the same three blocks, so the difference had to be in the
+transmitted samples, not in how the receiver continued.
 
-The fix, in this order:
+### The defect: the boundary mini-probe
 
-1. In `appd_rx.cpp`, add
+`tx_non_walsh_frames()` inserts the rotated (boundary) mini-probe before a frame when
+`m_frame_boundry_count == m_frame_boundry - 1`.  Two things were wrong:
 
-   ```cpp
-   struct RxContState {
-       bool  armed = false;
-       int   bw = 0, wn = 0, ilen = 0, ck = 0;
-       float bestd = 0;        // fractional timing
-       float w_cfo = 0;        // CFO, radians per symbol
-       fcmplx derot = {1, 0};  // constant carrier phase
-       long  sym_base = 0;     // absolute symbol index at the continuation start
-   };
-   ```
+- `m_frame_boundry` was set to the **long** interleaver's frame count for every interleaver,
+  so a 16-frame medium block could reach the condition at its last frame;
+- the counter was only reset by `tx_preamble()`, that is once per burst, so it ran through
+  all twelve blocks and wrapped every 64 frames -- every fourth 16-frame block.
 
-   Store it at the end of every successful `appd_rx_process()`: the profile, `bestd`,
-   `w_cfo`, `derot`, and `sym_base += frames * (K + U) * blocks_decoded`.
+Every fourth block therefore carried the rotated probe at its last frame, which the receiver
+only expects at the last frame of a *long* interleaver block (`ilen == I_L && f ==
+long_frames - 1`).  The deinterleaver spread that one frame of wrong LLRs over the whole
+block, which is why a quarter of each bad block came out wrong.
 
-2. Add the derotation base: `sym_at_d()` currently applies `-w_cfo * idx`; for a
-   continuation it must apply `-w_cfo * (idx + sym_base)` so the phase keeps running
-   across blocks.
+Fix: `tx_frames_config()` sets `m_frame_boundry = 0` unless the block uses the long
+interleaver, and `tx_data()` resets the counter at the start of every interleaver block.
 
-3. Split the prologue of `appd_rx_process()`: `bestp/bestph/bestd/derot/w_cfo/cfg/
-   pre_syms` are declared and set across the sync and preamble sections.  A continuation
-   call must skip those and enter the block loop with `bestp = bestph = 0`,
-   `pre_syms = 0`, and the stored state.  The cleanest is to move those declarations to
-   the top of the function, wrap the sync/preamble in `if (!cont) { ... }`, and add
-   `appd_rx_process_cont()` that sets the continuation flag.
+### The continuation state
 
-4. In `BlockModem::receive_block()`, delete `m_preamble` and the preamble re-attach
-   entirely.  After a decode, keep the unconsumed samples and call the continuation entry
-   first; fall back to a fresh search only when it returns false (end of transmission or a
-   new burst).
+The handover plan is implemented as well, because it removes the saved-preamble re-attach and
+the per-block re-search, even though it was not what fixed the twelve-block burst:
 
-5. Re-run, with the check that 12 blocks is clean and that a second transmission after a
-   gap is still acquired:
+- `RxContState` in `appd_rx.cpp` holds the profile, the fractional timing (measured from the
+  continuation buffer's first sample), `w_cfo`, `derot` and `sym_base` (symbols from the
+  preamble to that sample).  It is armed at the end of every successful decode and cleared by
+  a search or by `appd_rx_cont_clear()`.
+- `appd_rx_process_cont_ex()` skips the synchronisation and preamble sections and enters the
+  block loop at symbol 0; the carrier ramp is `-w_cfo * (idx + sym_base)`, so the phase keeps
+  running across blocks instead of restarting.
+- The first frame of a continuation is gated on the probe correlation (norm >= 0.35).  The
+  probe is known, so a burst that has ended is rejected instead of decoding noise, and the
+  service falls back to a search.
+- `BlockModem::receive_block()` deleted `m_preamble` and the re-attach.  It keeps the
+  unconsumed samples, tries the continuation first, and searches only when there is none.  A
+  continuation is ready one preamble earlier than a search, which is what lets the last block
+  of a burst decode from the samples that remain; a truncated block reports the end of the
+  last whole block, so the next buffer starts on a block boundary.
+- `interp()` clamps the interpolation instant rather than the base index, so a symbol at the
+  buffer's first sample reads the first sample instead of a position one sample later.
 
-   ```
-   make RADIO=0 blockloop            # 3 blocks, one preamble
-   make RADIO=0 modematest           # 2 blocks through the interface
-   make RADIO=1 airtest ARGS="3 5 2 36864"    # 12 blocks over the air
-   make RADIO=1 airtest ARGS="3 5 2 6144"     # single block, then a second run
-   ```
+### Results (2026-12-04, 14.000 MHz, drive 0x40, gain 0x60)
 
-Do not push until the user reviews the gate logs.
+| test | result |
+|---|---|
+| `blockloop 12` (one call over the whole capture) | 12 blocks, 0 errors of 73,728 |
+| `blockloop 20` | 20 blocks, 0 errors of 122,880 |
+| `modematest 12` (service, loopback) | 9,216 bytes, 0 errors; second burst after a gap 0 errors |
+| `airtest 3 5 2 36864` (`SMODEM_NO_READER=1`) | 12 blocks, 0 errors, 24.0 s air / 24.0 s decode |
+| `airtest 3 5 2 36864` (reader thread) | 12 blocks, 0 errors, 24.0 s / 24.0 s |
+| `airtest 3 5 2 73728` | 24 blocks, 0 errors, 47.0 s / 47.1 s |
+| `airtest 3 6 3 49152` (long interleaver) | 2 blocks, 0 errors, 16.3 s / 16.4 s |
+| `airtest 3 5 2 6144`, twice | 1 block each, 0 errors |
+| `controltest` | PASS, 16/16 profiles |
+| `blockservicetest` | 100/100 blocks, byte exact |
+| `largetest` | 10,000 bytes in 14 blocks, 0 errors |
+| `consumetest` | PASS, no overlap |
+| `sampletest` (built `-O2`: the `make` flags do not optimise, see below) | 1216 pass, 0 fail, 128 skipped |
+
+The attempt trace over the air shows the intended path: one search that fails (the burst has
+not started), one search that locks (`consumed=98560`), then one continuation per block
+(`start=0 consumed=92160`).
+
+### Notes for the next session
+
+- `make` builds without optimisation: `EXTRA_INC` is empty, so `-I$(EXTRA_INC)` passes `-O2`
+  as an include directory and the flag never reaches the compiler.  The CMake build is the
+  optimised one; the loopback decode rate in this log (about 0.5x real time) is the
+  unoptimised figure.
+- The loopback service test needs `SMODEM_NO_READER=1` for a long burst: it queues the whole
+  burst at once and the service's eight-second sample ring drops the oldest samples.
+- Gates 6-8 of the plan (ARQ integration, socket daemon, two-radio soak) are unchanged and
+  still belong to the ARQ task.
+
+Nothing has been pushed.  Do not push until the user reviews these logs.

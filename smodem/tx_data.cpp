@@ -24,6 +24,9 @@ void tx_data(uint8_t *in, int len) {
 			m_bits[m_bit_cnt++] = (uint8_t)((in[i] >> b) & 1);
 			if (m_bit_cnt >= m_bits_in_block) {
 				tx_interleave_reset();
+				// Each block is its own interleaver ensemble, so the frame position
+				// that selects the rotated boundary probe starts again at zero.
+				tx_frames_reset_boundry();
 				// Encode, puncture, interleave
 				tx_conv(m_bits, m_bits_in_block);
 				// Map and send the frames

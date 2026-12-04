@@ -89,7 +89,7 @@ static int bit_errors(const std::vector<unsigned char> &payload,
 	return err;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	setbuf(stdout, NULL);
 	const int bw_khz = 3, wn = 6, ilen = I_M;      // 3 kHz, WID 6, medium interleaver
@@ -107,7 +107,7 @@ int main(void)
 	printf("profile: %d kHz WID %d ilen %d, %d bits/block (%d bytes), %d frames\n",
 	       bw_khz, wn, ilen, nbits, nbytes, frames);
 
-	const int NB = 3;
+	const int NB = (argc > 1) ? atoi(argv[1]) : 3;   // blocks after one preamble
 	std::vector<unsigned char> payload((size_t)nbytes * NB);
 	for (int i = 0; i < (int)payload.size(); i++) payload[(size_t)i] = (unsigned char)(i * 37 + 11);
 
@@ -145,11 +145,34 @@ int main(void)
 		       bit_errors(payload, bitsA, nbits), nbits);
 	}
 	printf("\n");
-	const bool multi_ok = (gotA >= nbits * NB);
-	printf("A: multi-block decode %s\n", multi_ok ? "WORKS" : "does not work (one block per preamble)");
+	bool multi_ok = (gotA >= nbits * NB);
+	// Per-block error map over everything decoded: a block that is transmitted wrong shows
+	// here as well as in the service path, which separates a TX fault from a receiver one.
+	if (gotA > 0) {
+		const int decoded_blocks = gotA / nbits;
+		size_t total = 0;
+		for (int k = 0; k < decoded_blocks; k++) {
+			const int lo = k * nbits;
+			int be = 0, first = -1;
+			for (int i = 0; i < nbits; i++) {
+				const int want = (payload[(size_t)(lo + i) / 8] >> (7 - ((lo + i) % 8))) & 1;
+				const int got = (int)bitsA[(size_t)(lo + i)];
+				if (want != got) { if (first < 0) first = i; be++; }
+			}
+			total += (size_t)be;
+			if (be) printf("A: block %d: %d of %d bits wrong, first at %d\n", k + 1, be, nbits, first);
+		}
+		printf("A: %d blocks decoded, %zu bit errors of %d\n", decoded_blocks, total, gotA);
+		if (decoded_blocks < NB) multi_ok = false;
+	}
+	printf("A: multi-block decode %s\n", multi_ok ? "WORKS" : "FAILED");
 
 	// ---------------------------------------------------------------- Part B
 	// One preamble per block, concatenated.
+	if (NB > 4) {
+		printf("gate 2: %s\n", multi_ok ? "PASS" : "FAIL");
+		return multi_ok ? 0 : 1;
+	}
 	std::vector<scmplx> txB;
 	for (int k = 0; k < NB; k++) {
 		std::vector<unsigned char> blk(payload.begin() + (size_t)k * nbytes,

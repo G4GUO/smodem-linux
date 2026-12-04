@@ -61,16 +61,16 @@ bool BlockModem::configure(const BlockProfile &p)
 	// source has no more to give.
 
 	m_profile = p;
-	m_pre_syms = pre_syms;
 	m_sps = sps;
 	m_block_bits = nbits;
 	m_block_bytes = nbits / 8;
 	m_block_samples = (pre_syms + block_syms) * sps;
+	m_block_span_samples = block_syms * sps;
 	// A preamble may be followed by many blocks; decode what the stream holds.
 	appd_rx_set_max_blocks(64);
 	m_buf.clear();
 	m_out.clear();
-	m_preamble.clear();
+	appd_rx_cont_clear();
 	m_decoded = 0;
 	m_failed = 0;
 	m_configured = true;
@@ -229,12 +229,10 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 	if (!m_configured) return std::nullopt;
 	const auto deadline = std::chrono::steady_clock::now() + timeout;
 	const size_t need = (size_t)m_block_samples;
-	const size_t keep = (size_t)m_block_samples;
 
 	// The decoder searches this window for a preamble; once locked, the probe positions
 	// are arithmetic.  Keep the window to one block plus a margin so the search cost is
 	// fixed, and slide it rather than letting the buffer grow without limit.
-	const size_t window = need + need / 8;
 	for (;;) {
 		// Already-decoded blocks waiting for the caller.
 		if (!m_out.empty()) {
@@ -246,37 +244,37 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 		}
 
 		// One attempt per quarter block of new samples: the search costs about half of
-		// that, so the decoder stays ahead of the radio.
-		if (m_buf.size() >= need && m_buf.size() - m_last_attempt >= need / 4) {
+		// that, so the decoder stays ahead of the radio.  A continuation has no preamble
+		// to search for, so it is ready one preamble earlier than a search is -- which is
+		// what lets the last block of a burst decode from the samples that remain.
+		const size_t ready = appd_rx_cont_armed() ? (size_t)m_block_span_samples : need;
+		if (m_buf.size() >= ready && m_buf.size() - m_last_attempt >= need / 4) {
 			m_last_attempt = m_buf.size();
 			MConfig parsed{};
 			int bo = 0, start = 0, consumed = 0;
 			g_blocks.clear();
 			modem_set_output_hook(block_hook);
-			const bool ok = appd_rx_process_ex(m_buf.data(), (int)m_buf.size(), parsed, bo,
-			                                   start, consumed);
+			// A burst that is still being received continues from the state the block
+			// that just decoded left behind.  Only when there is no continuation does
+			// the decoder search for a preamble -- a new burst, or the end of this one.
+			bool ok = false;
+			if (appd_rx_cont_armed())
+				ok = appd_rx_process_cont_ex(m_buf.data(), (int)m_buf.size(), parsed, bo,
+				                             start, consumed);
+			if (!ok) {
+				appd_rx_cont_clear();
+				ok = appd_rx_process_ex(m_buf.data(), (int)m_buf.size(), parsed, bo,
+				                        start, consumed);
+			}
 			if (getenv("SMODEM_BLOCK_DEBUG"))
 				fprintf(stderr, "block: attempt len=%zu start=%d consumed=%d ok=%d blocks=%zu\n",
 				        m_buf.size(), start, consumed, (int)ok, g_blocks.size());
 			modem_set_output_hook(0);
 			if (ok && consumed > 0) {
+				// The rest of the buffer starts where this decode stopped, which is the
+				// point the demodulator's continuation state describes.
 				const size_t take = std::min((size_t)consumed, m_buf.size());
-				// Keep the received preamble.  The next blocks have no preamble of their
-				// own, so the service re-attaches this one and the following decode
-				// re-syncs on it -- a continuation without a second transmitted preamble.
-				const int lock = appd_rx_last_sync();
-				const size_t pre_samples = (size_t)m_pre_syms * (size_t)m_sps;
-				if (m_preamble.empty() && lock >= 0 &&
-				    (size_t)lock + pre_samples <= m_buf.size())
-					m_preamble.assign(m_buf.begin() + lock,
-					                  m_buf.begin() + (long)lock + (long)pre_samples);
-
-				std::vector<fcmplx> next;
-				if (!m_preamble.empty() && take < m_buf.size()) {
-					next = m_preamble;
-					next.insert(next.end(), m_buf.begin() + (long)take, m_buf.end());
-				}
-				m_buf.swap(next);
+				m_buf.erase(m_buf.begin(), m_buf.begin() + (long)take);
 				m_decoded += (long)g_blocks.size();
 				for (auto &b : g_blocks) m_out.push_back(std::move(b));
 				m_last_attempt = 0;
@@ -287,20 +285,24 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 					m_out.pop_front();
 					return rb;
 				}
-			}
-			m_failed++;
-			const int lock = appd_rx_last_sync();
-			if (lock > 0) {
-				// A preamble was found but the block was not complete: keep the buffer
-				// from the preamble (the probe positions follow arithmetically) and wait
-				// for the rest instead of sliding the lock away.
-				m_buf.erase(m_buf.begin(), m_buf.begin() + lock);
-				m_last_attempt = 0;
-			} else if (m_buf.size() > need) {
-				// Nothing locked: advance a quarter block so the next search covers new
-				// ground rather than the same noise.
-				m_buf.erase(m_buf.begin(), m_buf.begin() + (long)(need / 4));
-				m_last_attempt = 0;
+			} else {
+				// Nothing decoded.  Whatever the state described, the buffer no longer
+				// starts at it, so the next attempt has to search.
+				appd_rx_cont_clear();
+				m_failed++;
+				const int lock = appd_rx_last_sync();
+				if (lock > 0) {
+					// A preamble was found but the block was not complete: keep the buffer
+					// from the preamble (the probe positions follow arithmetically) and wait
+					// for the rest instead of sliding the lock away.
+					m_buf.erase(m_buf.begin(), m_buf.begin() + lock);
+					m_last_attempt = 0;
+				} else if (m_buf.size() > need) {
+					// Nothing locked: advance a quarter block so the next search covers new
+					// ground rather than the same noise.
+					m_buf.erase(m_buf.begin(), m_buf.begin() + (long)(need / 4));
+					m_last_attempt = 0;
+				}
 			}
 		}
 		// A failed decode can take longer than the timeout, so the deadline must not
@@ -312,7 +314,7 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 			m_padded = false;
 			continue;
 		}
-		if (!m_padded && m_buf.size() >= need) {
+		if (!m_padded && m_buf.size() >= ready) {
 			// The source has run dry but the decoder still wants a few samples past the
 			// last frame to place the block end; a real receiver would hear the gap
 			// between bursts, so pad with silence and try again.

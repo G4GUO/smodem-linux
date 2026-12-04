@@ -1,7 +1,8 @@
 // block_modem.h : a block-oriented modem service for a streaming caller.
 //
-// v1 of the streaming plan (STREAMING-MODEM-PLAN.md, Gate 4): one interleaver block per
-// transmission, each with its own preamble.  The service hides the single-block DSP:
+// One preamble can be followed by any number of interleaver blocks (STREAMING-MODEM-PLAN.md,
+// Gate 4); the receiver carries the demodulator's symbol timing and carrier state from one
+// block to the next instead of re-acquiring.  The service hides that DSP:
 //
 //   BlockModem m;
 //   m.configure({3, 6, I_M, CK_7});
@@ -80,12 +81,11 @@ private:
 	bool    m_configured = false;
 	int     m_block_bytes = 0;
 	int     m_block_bits = 0;
-	int     m_block_samples = 0;
-	int     m_pre_syms = 0;
+	int     m_block_samples = 0;      // preamble + one block, what a search needs
+	int     m_block_span_samples = 0; // one block, what a continuation needs
 	int     m_sps = 1;
 	std::vector<fcmplx> m_buf;
 	std::deque<std::vector<uint8_t>> m_out;   // decoded blocks waiting for the caller
-	std::vector<fcmplx> m_preamble;           // the received preamble, kept for continuation
 	long    m_decoded = 0;
 	long    m_failed = 0;
 	bool    m_padded = false;

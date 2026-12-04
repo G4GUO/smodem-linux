@@ -1,9 +1,9 @@
 # Modem interface for the ARQ layer
 
 **Status:** modem side complete through Gate 5 of `STREAMING-MODEM-PLAN.md` (branch
-`streaming-modem`).  Verified in loopback and on the bench for the
-single-block path; see the tests named at the end.  Not yet run over the air through this
-facade — the two-radio soak is Gate 8 and belongs with the ARQ work.
+`streaming-modem`).  Verified in loopback and on the bench, single block and multi-block;
+see the tests named at the end.  One preamble now carries a whole burst of blocks.  The
+two-radio soak is Gate 8 and belongs with the ARQ work.
 
 The modem moves **whole interleaver blocks**.  Everything larger is the ARQ layer's job:
 split the transfer, add sequence numbers and a checksum, retransmit what the far end did
@@ -59,9 +59,8 @@ Errors: `MODEM_OK = 0`, `MODEM_ERR_CONFIG = -1`, `MODEM_ERR_TX = -2`,
 `transmit_data(buffer, length_in_bits)`:
 
 1. null-stuffs the caller's bits with zeros up to a whole number of interleaver blocks;
-2. keys the transmitter and sends every block, one burst per block, keying and unkeying
-   each burst (`SMODEM_BLOCK_HOLD=1` keeps the carrier up instead, but the inter-burst
-   transition currently degrades the next preamble on this hardware);
+2. keys the transmitter once and sends **one preamble followed by every block as a single
+   burst** (the key-up settling interval is inserted before the preamble);
 3. blocks until the transmission has gone out and unkeys;
 4. returns the number of bits transmitted **including the stuffing** (>= `length_in_bits`),
    or a negative error.
@@ -84,6 +83,11 @@ demodulator.  Two callbacks:
 
 DCD is **decode-based**: it asserts when a full preamble and block decode, not on RF
 energy.  A corrupted burst may therefore never assert DCD.
+
+The preamble is acquired once per burst.  The demodulator carries its symbol timing and
+carrier state from the block that just decoded to the next one, and rejects a burst that has
+ended on the next block's mini-probe before any bits are emitted, so a transmission of many
+blocks costs one preamble and one search.
 
 Both callbacks run **on the receive thread**.  Keep them short: copy the block and hand it
 to your own worker.  Do not call `stop_receive()` from a callback (it would join the thread
@@ -211,11 +215,10 @@ Notes for that layer:
 
 ## 8. Limits the ARQ layer must know
 
-- One preamble per block (v1), and a key-up per block: every block is an independent
-  burst.  At 3 kHz WID 6 that is 6.5 % overhead with the medium
-  interleaver (2.05 s blocks), about 22 % with the short one (0.61 s) and 1.7 % with the
-  long one (7.81 s).  The preamble is ~133 ms whatever the bandwidth, so the interleaver,
-  not the bandwidth, decides the overhead.
+- One preamble per burst, and one key-up per burst: a burst of N blocks pays the preamble
+  once.  At 3 kHz WID 6 the preamble is 6.5 % of a single 2.05 s medium block and 0.05 % of
+  a twelve-block burst.  The preamble is ~133 ms whatever the bandwidth, so the block
+  length, set by the interleaver, is what decides the per-burst cost.
 - No socket or daemon yet: this is an in-process C++ interface (Gate 7 of the plan adds
   `smodemd`).
 - 48 kHz bandwidth transmit is blocked by the Radioberry daemon's fixed 48 kSa/s DUC; the
@@ -230,11 +233,11 @@ Notes for that layer:
 | test | what it proves |
 |---|---|
 | `make RADIO=0 controltest` | the single-block path, 16 profiles |
-| `make RADIO=0 blockloop` | one preamble per block is the strategy (6.5 %) |
+| `make RADIO=0 blockloop [blocks]` | one preamble + N blocks, 0 errors (`blockloop 20` included) |
 | `make RADIO=0 consumetest` | start/consumed samples, no overlap |
 | `make RADIO=0 blockservicetest` | 100 blocks through the block engine |
+| `make RADIO=0 modematest [blocks]` | `transmit_data` stuffing and DCD; a block count drives a multi-block burst and a second burst after a gap |
 | `make RADIO=0 streamtest` | continuous worker, 10-minute run, 293/292 + 1 in flight |
-| `make RADIO=0 modematest` | `transmit_data` stuffing and DCD assert/loss |
 | `make RADIO=0 largetest` | a 10 kB payload split and reassembled |
 
 Logs for the gate runs are in `STREAMING-LOG.md`.
@@ -247,21 +250,38 @@ the receive thread, and the received bytes are compared with the payload bit for
 
 ```
 SMODEM_TX_IP=10.168.1.33 SMODEM_RX_IP=10.168.1.23 ./obj/airtest 3 5 2 36864
-sent 36864 bits, received 4608 bytes in 12 blocks (expected 4608), 34.5 s air, 35.0 s to decode
+sent 36864 bits, received 4608 bytes in 12 blocks (expected 4608), 24.0 s air, 24.0 s to decode
 payload: 0 bit errors of 36864 (BER 0.00e+00), first at -1; stuffing: 0 non-zero
 air test: PASS
 ```
 
-Results on the bench at 14.000 MHz (drive 0x40, gain 0x60, per-block keying):
+Results on the bench at 14.000 MHz (drive 0x40, gain 0x60, one preamble and one key-up per
+burst):
 
-| profile | blocks | air time | result |
-|---|---|---|---|
-| 3 kHz WID 5 medium, 6 blocks | 6 | 17.3 s | 0 errors |
-| 3 kHz WID 5 medium, 12 blocks | 12 | 34.5 s | 0 errors |
-| 3 kHz WID 6 medium, 2 blocks | 2 | 5.8 s | 0 errors |
-| 3 kHz WID 8 medium, 1 block | 1 | 2.9 s | 0 errors |
+| profile | blocks | air time | decode | result |
+|---|---|---|---|---|
+| 3 kHz WID 5 medium | 12 | 24.0 s | 24.0 s | 0 errors of 36,864 |
+| 3 kHz WID 5 medium | 24 | 47.0 s | 47.1 s | 0 errors of 73,728 |
+| 3 kHz WID 6 long | 2 | 16.3 s | 16.4 s | 0 errors of 49,152 |
+| 3 kHz WID 5 medium | 1 | 4.8 s | 4.8 s | 0 errors of 6,144 |
 
-The receive path needs a bounded search window: the decoder searches one block plus a
-margin for the preamble, and once locked the probe positions are arithmetic, so it keeps
-the buffer from the lock and waits for the block to complete rather than re-searching.
-That keeps the decode at real time (the runs above decode in about the air time).
+The decode keeps up with the air at both twelve and twenty-four blocks, which is the property
+the streaming service needs.  The receiver's attempt trace shows one search per burst and then
+one continuation per block:
+
+```
+block: attempt len=99328 start=60935 consumed=60935 ok=0 blocks=0
+block: attempt len=98809 start=0 consumed=98560 ok=1 blocks=1
+block: attempt len=92409 start=0 consumed=92160 ok=1 blocks=1
+```
+
+The receive path needs a bounded search window: the decoder searches one block plus a margin
+for the preamble, and once locked the probe positions are arithmetic, so it keeps the buffer
+from the lock and waits for the block to complete rather than re-searching.
+
+**A transmitter defect this measurement found:** every fourth block of a medium-interleaver
+burst carried the rotated boundary mini-probe at its last frame, because the frame counter
+that selects it was reset only per burst and was keyed to the long interleaver's frame count.
+The deinterleaver spread that one frame over the whole block, so blocks 4, 8 and 12 lost about
+a quarter of their bits.  The fix is in `tx_frames.cpp` and `tx_data.cpp`; see
+`STREAMING-LOG.md`, "Multi-block continuation".
