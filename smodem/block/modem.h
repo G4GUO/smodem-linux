@@ -47,6 +47,9 @@ public:
 	using DataFn = std::function<void(const uint8_t *bits, size_t nbits)>;
 	using DcdFn = std::function<void(bool dcd)>;
 
+	Modem() = default;
+	~Modem() { stop_receive(); }        // the receive thread must not outlive the object
+
 	int configure(const ModemConfig &cfg);
 
 	// Send length_in_bits from buffer, null-stuffed to whole blocks.  Blocks until the

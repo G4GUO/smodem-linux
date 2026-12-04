@@ -75,7 +75,7 @@ OBJS        := $(SRCS:$(SRCDIR)/%.cpp=$(OBJDIR)/%.o) \
 DEPS        := $(OBJS:.o=.d)
 
 # --- rules -----------------------------------------------------------------
-.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest
+.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest blocktable
 
 all: $(BIN)
 
@@ -220,6 +220,13 @@ $(OBJDIR)/modematest: tests/modem_api_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
 
 modematest: $(OBJDIR)/modematest
 	@./$(OBJDIR)/modematest
+
+$(OBJDIR)/blocktable: tests/block_table.cpp $(OBJS_NOMAIN) | $(OBJDIR)
+	@echo "  CXX     tests/block_table.cpp"
+	$(Q)$(CC) $(CXXFLAGS) tests/block_table.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+blocktable: $(OBJDIR)/blocktable
+	@./$(OBJDIR)/blocktable
 
 # Equaliser solver checks: constant and time-varying block least squares.
 $(OBJDIR)/eqtest: tests/eq_block_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
