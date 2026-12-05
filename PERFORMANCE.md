@@ -247,15 +247,16 @@ What this says:
   which points at channel tracking rather than noise: the receiver interpolates the CIR
   between mini-probes on a 1 Hz Doppler channel and the 16QAM-and-up modes especially cannot
   hold the constellation.
-- **WN 0 (Walsh) is about 3 dB short on AWGN and has a floor on a *varying* two-path
-  channel.**  At its required 10 dB Eb/N0 every AWGN cell still loses blocks; nothing fails at
-  13 dB.  On the poor channel the raw BER sits at 2-10 % at 15-18 dB Eb/N0 and does not fall
-  with SNR.  The floor is specific to multipath *and* a changing channel: a static two-path
-  channel at 30 dB is error-free (raw 0.0), a single fading path at 0.25-1 Hz is nearly so
-  (8.7e-5 to 6.9e-4), and only the two together give the 3-4 %.  A one-shot MMSE equaliser
-  built from the preamble CIR does not help (measured, then reverted): by the time the echo's
-  relative phase has moved, that CIR is stale.  The fix is CIR tracking within the block, the
-  same missing piece the QAM modes have.
+- **WN 0 (Walsh)** now has a rake: the Walsh demodulator matched-filters the chip stream
+  through the channel estimated from the known preamble (Fixed plus Count, 160 chips), and
+  re-estimates that channel every 16 symbols from the decided codewords.  On the poor channel
+  the raw BER falls from 3.3e-2 to 1.5e-2 at 30 dB, from 9.2e-2 to 5.5e-2 at 15 dB, and at the
+  requirement the ten-burst sample now decodes cleanly in 9 of 10 bursts (previously one bad
+  block plus one lost).  It remains about 2 dB short on AWGN at the required 10 dB Eb/N0, and
+  the preamble acquisition is still what loses the tenth burst.  Without the rake the plain
+  correlation is fine on a static two-path channel (raw 0.0) and with a single fading path
+  (8.7e-5 at 0.25 Hz); the floor needs multipath *and* fading, which is why the tracking, not
+  an equaliser or a guard period, is what recovers it.
 - **WN 8 (16QAM) is the weakest AWGN mode**: marginal at 16 dB for both K, three of the four
   interleavers; clean at +3 dB.
 - The standard's poor-channel figures assume the long interleaver and five hours of

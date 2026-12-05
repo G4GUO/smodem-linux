@@ -1788,18 +1788,78 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 		if (depth % nbits) return false;
 		g_last_block_samples = nsym * nchips * m_sps;
 
+		// Rake (matched filter) over the channel.  The Fixed section gives the CIR, so the
+		// delayed copy of the preamble is not interference to be cancelled but a second
+		// version of the same codeword to be added: y = sum_l conj(h_l) r[n+l] maximises the
+		// signal-to-noise ratio and raises the codeword-to-echo ratio by about 6 dB for two
+		// equal paths, without needing the inverse filter (which is what made the equaliser
+		// fragile under fading).  A stale matched filter degrades gracefully; a stale inverse
+		// does not.
+		const int wL = eq_cir_len(m_bw);
+		fcmplx wh[EQ_MAX_TAPS];
+		int wrake = 0;
+		if (!(getenv("APPDRX_WALSH_RAKE") && atoi(getenv("APPDRX_WALSH_RAKE")) == 0) && m_L >= 2 * wL) {
+			// Training: the Fixed section is known, and for a single super-frame the Count
+			// is zero by definition, so its four blocks are known too.  That is 160 chips
+			// instead of 32, which is what the estimate needs at low SNR to weight the
+			// paths usefully.
+			const bool wmulti = (m_P > 1);
+			int ntr = m_L;
+			if (!wmulti) ntr = 5 * m_L;
+			if (bestp + m_sps * ntr + 1 <= len) {
+				std::vector<fcmplx> fref((size_t)ntr), fy((size_t)ntr);
+				for (int i = 0; i < m_L; i++)
+					fref[(size_t)i] = symbol_map_8psk[(dibit_walsh[3][i % 4] + fixedPN[i % 256]) % 8];
+				for (int b = 0; b < 4 && !wmulti; b++)
+					for (int i = 0; i < m_L; i++) {
+						const int db = dibit_walsh[0][i % 4];
+						fref[(size_t)((b + 1) * m_L + i)] =
+						    symbol_map_8psk[(db + cntPN[(b * m_L + i) % 256]) % 8];
+					}
+				for (int i = 0; i < ntr; i++) fy[(size_t)i] = sym_at(i);
+				float wsig2 = 0;
+				if (eq_est_cir(fy.data(), fref.data(), ntr, wL, wh, &wsig2))
+					wrake = wL;
+			}
+			if (getenv("APPDRX_DEBUG") && wrake) {
+				fprintf(stderr, "appd_rx: walsh rake");
+				for (int l = 0; l < wL; l++)
+					fprintf(stderr, " %.0f", sqrtf(wh[l].re * wh[l].re + wh[l].im * wh[l].im));
+				fprintf(stderr, "\n");
+			}
+		}
+
 		std::vector<FLT> wllr;
 		wllr.reserve((size_t)depth);
 		int wc = 0;                 // Walsh scrambler position, reset per block
 		int sym = pre_syms;         // no probe in waveform 0
+		// Decision-directed CIR tracking: the decoded codewords are known symbols, so a short
+		// window of them re-estimates the channel every few symbols.  The preamble estimate is
+		// stale by the middle of a block on a 1 Hz fading channel, and that is what limits the
+		// rake's gain.
+		std::vector<fcmplx> raw_hist, dec_hist;
+		raw_hist.reserve(512); dec_hist.reserve(512);
+		int upd_every = 8;          // symbols between CIR updates
+		if (const char *ue = getenv("APPDRX_WALSH_UPD")) upd_every = atoi(ue);
+		if (upd_every < 2) upd_every = 2;
 		for (int s = 0; s < nsym; s++) {
 			// Coherent, complex correlation of the 32/64 received chips against
 			// each scrambled Walsh candidate.  Hard 8PSK slicing at the W0 chip
 			// SNR destroys the processing gain the Walsh codes provide.
 			fcmplx r[64];
 			for (int i = 0; i < nchips; i++) {
-				if (sym + i >= (len - bestp - 3) / m_sps + 1) return false;
-				r[i] = sym_at(sym + i);
+				if (sym + i + wrake >= (len - bestp - 3) / m_sps + 1) return false;
+				if (wrake > 0) {
+					fcmplx acc = {0, 0};
+					for (int l = 0; l < wrake; l++) {
+						const fcmplx u = sym_at(sym + i + l);
+						acc.re += wh[l].re * u.re + wh[l].im * u.im;
+						acc.im += wh[l].re * u.im - wh[l].im * u.re;
+					}
+					r[i] = acc;
+				} else {
+					r[i] = sym_at(sym + i);
+				}
 			}
 			const int ncand = 1 << nbits;
 			float score[16];
@@ -1843,6 +1903,18 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 				}
 				wllr.push_back(m1 - m0);
 			}
+			// Remember the raw chips and the decided codeword's chips for the tracker.
+			if (wrake > 0) {
+				for (int i = 0; i < nchips; i++) raw_hist.push_back(sym_at(sym + i));
+				const uint8_t *dpat = (nbits == 4) ? quadbit_walsh[best] : dibit_walsh[best];
+				const int dper = (nbits == 4) ? 16 : 4;
+				int dw = wc;
+				for (int i = 0; i < nchips; i++) {
+					const int e = (dpat[i % dper] + walsh_pn(dw)) & 7;
+					dec_hist.push_back(symbol_map_8psk[e]);
+					dw = (dw + 3) % SCRAM_SEQ_N;
+				}
+			}
 			// Track the carrier phase from the winning Walsh correlation.
 			{
 				float ph = atan2f(accs[best].im, accs[best].re);
@@ -1852,6 +1924,25 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 				nd.re = derot.re * c - derot.im * sn;
 				nd.im = derot.re * sn + derot.im * c;
 				derot = nd;
+			}
+			if (wrake > 0 && (s + 1) % upd_every == 0 &&
+			    raw_hist.size() >= (size_t)(2 * wL * nchips)) {
+				fcmplx h2[EQ_MAX_TAPS];
+				float s2 = 0;
+				const bool ok = eq_est_cir(raw_hist.data(), dec_hist.data(),
+				                           (int)raw_hist.size(), wrake, h2, &s2);
+				if (getenv("APPDRX_DEBUG"))
+					fprintf(stderr, "appd_rx: walsh upd s=%d ok=%d h0=%.0f h5=%.0f (was %.0f %.0f)\n",
+					        s, (int)ok, sqrtf(h2[0].re*h2[0].re+h2[0].im*h2[0].im),
+					        sqrtf(h2[5].re*h2[5].re+h2[5].im*h2[5].im),
+					        sqrtf(wh[0].re*wh[0].re+wh[0].im*wh[0].im),
+					        sqrtf(wh[5].re*wh[5].re+wh[5].im*wh[5].im));
+				// No smoothing: the tracker has to follow a 1 Hz fade, and a lagging
+				// estimate measurably costs more than the decision errors it avoids.
+				if (ok)
+					for (int l = 0; l < wrake; l++) wh[l] = h2[l];
+				raw_hist.clear();
+				dec_hist.clear();
 			}
 			wc = (wc + 3 * nchips) % SCRAM_SEQ_N;
 			sym += nchips;
