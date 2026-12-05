@@ -878,15 +878,12 @@ static void demod_soft(const fcmplx &z, int wn, int pn, std::vector<FLT> &llr)
 // the decision uses all ten blocks at one carrier phase (25 dB of gain at 3 kHz) instead of
 // deciding each 32-symbol block on its own (15 dB).  That is what recovers the low-rate
 // waveforms at the in-band SNRs their requirements sit at.
-static bool ml_read_preamble_joint(const fcmplx *sym, int nsym, float w_cfo,
-                                   MConfig &cfg, int &count)
+static bool ml_read_preamble_joint(const fcmplx *sym, int nsym, MConfig &cfg, int &count)
 {
 	const int L = m_L;
 	if (nsym < 10 * L) return false;
-	// The carrier offset is known from the Fixed and Count blocks by the time this runs, so
-	// remove it as a ramp: without it a sum over the whole preamble cancels itself, which is
-	// exactly what a 320-symbol coherent detector cannot tolerate and 32-symbol sections can.
-	const fcmplx step = {cosf(-w_cfo), sinf(-w_cfo)};
+	// sym_at() has already removed the carrier offset it estimated, so the samples arrive
+	// deramped; applying the estimate again here would double it and cancel the 320-symbol sum.
 
 	// Per-block, per-di-bit coherent correlation over that section's L symbols.
 	fcmplx corr[9][4];
@@ -898,11 +895,7 @@ static bool ml_read_preamble_joint(const fcmplx *sym, int nsym, float w_cfo,
 			for (int i = 0; i < L; i++) {
 				const int e = (dibit_walsh[d][i % 4] + pn[(pn0 + i) % 256]) % 8;
 				const fcmplx &s = symbol_map_8psk[e];
-				const fcmplx &raw = sym[L + k * L + i];
-				// r = raw rotated by -w_cfo * (its symbol index).
-				const int idx = L + k * L + i;
-				const fcmplx rw = {cosf(-w_cfo * (float)idx), sinf(-w_cfo * (float)idx)};
-				const fcmplx r = {raw.re * rw.re - raw.im * rw.im, raw.re * rw.im + raw.im * rw.re};
+				const fcmplx &r = sym[L + k * L + i];
 				a.re += r.re * s.re + r.im * s.im;
 				a.im += r.im * s.re - r.re * s.im;
 			}
@@ -914,10 +907,8 @@ static bool ml_read_preamble_joint(const fcmplx *sym, int nsym, float w_cfo,
 	for (int i = 0; i < L; i++) {
 		const int e = (dibit_walsh[3][i % 4] + fixedPN[i % 256]) % 8;
 		const fcmplx &s = symbol_map_8psk[e];
-		const fcmplx rw = {cosf(-w_cfo * (float)i), sinf(-w_cfo * (float)i)};
-		const fcmplx r = {sym[i].re * rw.re - sym[i].im * rw.im, sym[i].re * rw.im + sym[i].im * rw.re};
-		A.re += r.re * s.re + r.im * s.im;
-		A.im += r.im * s.re - r.re * s.im;
+		A.re += sym[i].re * s.re + sym[i].im * s.im;
+		A.im += sym[i].im * s.re - sym[i].re * s.im;
 	}
 
 	// Count codewords: 32 counts, five information bits and three parity bits (Table D-XIX).
@@ -1674,7 +1665,7 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 		// comparison.
 		const bool pre_joint = !(getenv("APPDRX_PRE_JOINT") && atoi(getenv("APPDRX_PRE_JOINT")) == 0);
 		const bool pre_ml = !(getenv("APPDRX_PRE_ML") && atoi(getenv("APPDRX_PRE_ML")) == 0);
-		bool pre_ok = pre_joint && ml_read_preamble_joint(pre.data(), pre_syms, w_est, cfg, count);
+		bool pre_ok = pre_joint && ml_read_preamble_joint(pre.data(), pre_syms, cfg, count);
 		if (!pre_ok && pre_ml)
 			pre_ok = ml_read_preamble(pre.data(), pre_syms, ref.data(), cfg, count);
 		if (!pre_ok) pre_ok = read_preamble(pre.data(), pre_syms, cfg, count);
