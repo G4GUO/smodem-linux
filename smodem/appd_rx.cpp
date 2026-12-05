@@ -872,6 +872,110 @@ static void demod_soft(const fcmplx &z, int wn, int pn, std::vector<FLT> &llr)
 	for (int j = 0; j < nbits; j++)
 		llr.push_back(d0[j] - d1[j]);
 }
+// Decode the single-super-frame preamble by detecting its blocks *through* the channel
+// instead of slicing each symbol.  The Fixed section is the same di-bit-3 PN sequence for
+// every format, so it gives a channel estimate even before the mode is known; the Count and
+// WID blocks are then chosen from their four possible PN-scrambled patterns by matching the
+// received waveform against the pattern convolved with that CIR.  The channel memory spans
+// less than one block, so the only interference into a block comes from the block before it:
+// a four-state trellis over the nine blocks is exact.  This is what lets the preamble read
+// survive a delay spread that breaks per-symbol slicing.
+static bool ml_read_preamble(const fcmplx *sym, int nsym, const fcmplx *fixed_ref,
+                             MConfig &cfg, int &count)
+{
+	const int L = m_L;
+	if (nsym < L + 9 * L) return false;
+
+	// The Fixed section bounds the CIR: a least-squares fit needs K >= 2L-1 rows, and the
+	// spread to cover is about twice the nominal CIR length (the fractional-delay tails).
+	int Lh = 2 * eq_cir_len(m_bw);
+	if (Lh > (L - 1) / 2) Lh = (L - 1) / 2;
+	if (Lh > 24) Lh = 24;
+	if (Lh < 1) return false;
+	fcmplx h[EQ_MAX_TAPS];
+	float sig2 = 0;
+	if (!eq_est_cir(sym, fixed_ref, L, Lh, h, &sig2)) return false;
+
+	// The CIR must explain the Fixed section, or there is no burst here to read.
+	double amp2 = 0;
+	for (int i = 0; i < L; i++)
+		amp2 += (double)sym[i].re * sym[i].re + (double)sym[i].im * sym[i].im;
+	amp2 /= (double)L;
+	if (amp2 <= 0 || sig2 >= (float)amp2) return false;
+
+	// Blocks 0..3 are the Count section, 4..8 the WID section; each block's PN continues
+	// across the section (the index advances by L symbols per block).
+	const uint8_t *pns[9];
+	int pn0[9];
+	for (int k = 0; k < 4; k++) { pns[k] = cntPN; pn0[k] = k * L; }
+	for (int k = 0; k < 5; k++) { pns[4 + k] = widPN; pn0[4 + k] = k * L; }
+
+	float cost[4], ncost[4];
+	int from[9][4];
+	for (int st = 0; st < 4; st++) cost[st] = (st == 3) ? 0.0f : 1e30f;   // Fixed sent di-bit 3
+	const fcmplx *r = sym + L;
+	for (int k = 0; k < 9; k++) {
+		for (int cur = 0; cur < 4; cur++) {
+			from[k][cur] = -1;
+			ncost[cur] = 1e30f;
+		}
+		const uint8_t *ppn = (k == 0) ? fixedPN : pns[k - 1];
+		const int p0 = (k == 0) ? 0 : pn0[k - 1];
+		for (int cur = 0; cur < 4; cur++) {
+			for (int prev = 0; prev < 4; prev++) {
+				if (cost[prev] >= 1e29f) continue;
+				double e = 0;
+				for (int n = 0; n < L; n++) {
+					fcmplx acc = {0, 0};
+					for (int l = 0; l <= n && l < Lh; l++) {
+						const int bi = (dibit_walsh[cur][(n - l) % 4] +
+						                pns[k][(pn0[k] + n - l) % 256]) % 8;
+						const fcmplx &cs = symbol_map_8psk[bi];
+						acc.re += h[l].re * cs.re - h[l].im * cs.im;
+						acc.im += h[l].re * cs.im + h[l].im * cs.re;
+					}
+					for (int l = n + 1; l < Lh; l++) {
+						const int pi = L + n - l;              // index inside the previous block
+						const int pdb = (k == 0) ? 3 : prev;
+						const int bi = (dibit_walsh[pdb][pi % 4] + ppn[(p0 + pi) % 256]) % 8;
+						const fcmplx &cs = symbol_map_8psk[bi];
+						acc.re += h[l].re * cs.re - h[l].im * cs.im;
+						acc.im += h[l].re * cs.im + h[l].im * cs.re;
+					}
+					const double dr = r[n].re - acc.re, di = r[n].im - acc.im;
+					e += dr * dr + di * di;
+				}
+				const float c = (float)(cost[prev] + e);
+				if (c < ncost[cur]) { ncost[cur] = c; from[k][cur] = prev; }
+			}
+		}
+		for (int st = 0; st < 4; st++) cost[st] = ncost[st];
+		r += L;
+	}
+
+	int cur = 0;
+	for (int st = 1; st < 4; st++) if (cost[st] < cost[cur]) cur = st;
+	if (from[8][cur] < 0) return false;
+	int path[9];
+	for (int k = 8; k >= 0; k--) {
+		path[k] = cur;
+		cur = from[k][cur];
+		if (k > 0 && cur < 0) return false;
+	}
+
+	uint8_t c[4], w[5];
+	for (int k = 0; k < 4; k++) c[k] = (uint8_t)path[k];
+	for (int k = 0; k < 5; k++) w[4 - k] = (uint8_t)path[4 + k];
+	uint8_t cnt = 0;
+	if (!parse_count(c, cnt)) return false;
+	if (!parse_wid(w, cfg)) return false;
+	count = cnt;
+	if (getenv("APPDRX_DEBUG"))
+		fprintf(stderr, "appd_rx: ml preamble count=%d wn=%d ilen=%d ck=%d (Lh=%d)\n",
+		        cnt, cfg.wn, cfg.ilen, cfg.ck, Lh);
+	return true;
+}
+
 
 // Read the preamble at a known symbol grid and return the decoded configuration.
 // count is the last down-count seen (zero in the final super-frame).
@@ -1434,7 +1538,13 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 		if (bestp + m_sps * pre_syms + 1 > len) return false;
 		std::vector<fcmplx> pre((size_t)pre_syms);
 		for (int i = 0; i < pre_syms; i++) pre[(size_t)i] = sym_at(i);
-		if (!read_preamble(pre.data(), pre_syms, cfg, count)) {
+		// Detect the sections through a channel estimate from the known Fixed section; the
+		// plain per-symbol reader is the fallback, and APPDRX_PRE_ML=0 forces it for
+		// comparison.
+		const bool pre_ml = !(getenv("APPDRX_PRE_ML") && atoi(getenv("APPDRX_PRE_ML")) == 0);
+		bool pre_ok = pre_ml && ml_read_preamble(pre.data(), pre_syms, ref.data(), cfg, count);
+		if (!pre_ok) pre_ok = read_preamble(pre.data(), pre_syms, cfg, count);
+		if (!pre_ok) {
 			if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: preamble unreadable\n");
 			return false;
 		}
@@ -1672,21 +1782,27 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 			if (s2 < best_s2) best_s2 = s2;
 		}
 		// A shift only matters when the sync position cannot fit the response at all
-		// (residual well above the noise) and some other offset fits well.  The residual
-		// at the sync position must be *clearly* worse than the best fit before the grid
-		// moves: fitting L free taps to noise always improves a little at some other
-		// offset, and shifting a flat channel by a symbol destroys the decode.  Noise
-		// makes that ratio about 1-2; a leading path left at a negative lag makes it many.
+		// (residual well above the noise) and some other offset fits well.  Two conditions
+		// have to hold.  First the estimate must be trustworthy: if even the best fit leaves
+		// more than a per-cent of the received energy unexplained, the fit is dominated by
+		// noise and the residual differences between offsets mean nothing -- that is what
+		// made the grid jump by up to six samples on a noisy flat channel.  Second the
+		// residual at the sync position must exceed the best fit by a measurable fraction of
+		// the signal, not by a hair: with 8 free taps over ~25 rows the fit improves slightly
+		// at any offset, and a shift of a fraction of a symbol is harmless while a shift of
+		// whole symbols is not.
 		if (e0 > 0 && best_s2 < 0.25f * e0) {
-			const float floor_s2 = best_s2 + 1e-6f * e0;
-			const float shift_thr = 1.5f * floor_s2;
+			const float thr = best_s2 + 1e-4f * e0;
+			// best_s2 is a per-row residual while e0 is the total probe energy, so compare
+			// them per symbol: the estimate is trustworthy only when the fit leaves well
+			// under a per-cent of the symbol energy, which fails once noise dominates.
 			int k_align = 0;
-			if (s2v[0] > 4.0f * floor_s2) {
+			if (best_s2 * (float)K < 0.01f * e0 && s2v[0] > thr) {
 				for (int k = 2; k <= maxoff; k++)
-					if (s2v[(size_t)k] <= shift_thr) { k_align = k; break; }
+					if (s2v[(size_t)k] <= thr) { k_align = k; break; }
 			}
 			if (getenv("APPDRX_DEBUG2"))
-				fprintf(stderr, "  align: s2(0)=%.4g best=%.4g k=%d\n", s2v[0], best_s2, k_align);
+				fprintf(stderr, "  align: s2(0)=%.4g best=%.4g k=%d e0=%.4g\n", s2v[0], best_s2, k_align, e0);
 			if (k_align > 0) {
 				bestd -= (float)k_align;
 				if (getenv("APPDRX_DEBUG"))
