@@ -2030,7 +2030,15 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 				z.im = acc.re * sph + acc.im * cph;
 				fcmplx dp = eq_decide(z, wn, pn);
 				float dp2 = dp.re * dp.re + dp.im * dp.im;
-				const float beta = (getenv("APPDRX_EQPH") && atof(getenv("APPDRX_EQPH")) >= 0) ? (float)atof(getenv("APPDRX_EQPH")) : 0.1f;
+				// Residual phase tracking, decision directed.  The block already carries
+				// the phase measured at the probe at each end of it, interpolated across
+				// the data, so the loop only has to absorb what changes inside the frame.
+				// A large gain random-walks on decision errors -- 0.1 turned a flat 256QAM
+				// channel's 1.8e-3 into 2.4e-2, because a few per cent of decision error on
+				// a 256QAM symbol is a large phase step -- while 0.02 halves the block error
+				// rate on the 2 ms/1 Hz fading channel and leaves 256QAM where it was.
+				// APPDRX_EQPH overrides it for experiments.
+				const float beta = (getenv("APPDRX_EQPH") && atof(getenv("APPDRX_EQPH")) >= 0) ? (float)atof(getenv("APPDRX_EQPH")) : 0.02f;
 				float perr = dp2 > 0 ? (z.im * dp.re - z.re * dp.im) / dp2 : 0.0f;
 				if (dp2 > 0) th += beta * perr;
 				if (th > 1.2f) th = 1.2f;
