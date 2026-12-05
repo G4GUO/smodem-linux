@@ -188,6 +188,16 @@ bool appd_rx_process_cont_ex(const fcmplx *s, int len, MConfig &cfg_out, int &bi
                              int &start_sample, int &consumed_samples);
 // Whether a successful call left a continuation for appd_rx_process_cont_ex().
 bool appd_rx_cont_armed(void);
+// One interleaver block of the burst the continuation describes, in samples; 0 if none.
+int appd_rx_cont_block_samples(void);
+// Whether the burst behind the continuation is still at the start of the buffer.  The first
+// frame's mini-probe answers that from a few hundred samples, so a caller can stop waiting
+// for a block that will never arrive.  True also means "cannot tell yet".
+bool appd_rx_cont_present(const fcmplx *s, int len);
+// The mode the last call read from the preamble, in samples of the supplied stream: one
+// interleaver block, and the preamble ahead of it.  Zero when no preamble was read.
+int appd_rx_last_block_samples(void);
+int appd_rx_last_pre_samples(void);
 // Forget the continuation: the caller moved its buffer origin, so the stored sample
 // positions no longer describe it.
 void appd_rx_cont_clear(void);

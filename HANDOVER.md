@@ -23,6 +23,7 @@
 | one preamble + 12 blocks over the air | 0 bit errors of 36,864, 24.0 s air / 24.0 s decode |
 | one preamble + 24 blocks over the air | 0 bit errors of 73,728, 47.0 s air / 47.1 s decode |
 | long interleaver over the air | 2 blocks, 0 errors of 49,152 |
+| receiver takes the mode from the preamble | `profilechangetest`: short/medium/long reads of one burst, three modes in one stream, all byte exact |
 
 Commands (air test needs both boards and `RADIO=1`):
 
@@ -30,6 +31,7 @@ Commands (air test needs both boards and `RADIO=1`):
 make RADIO=0 controltest        # single-block path
 make RADIO=0 blockloop 12       # one preamble + 12 blocks (loopback, one decode call)
 make RADIO=0 modematest 12      # the ARQ interface; needs SMODEM_NO_READER=1 (see below)
+make RADIO=0 profilechangetest  # configure between bursts; mismatched and mixed modes (also needs the flag)
 make RADIO=0 blockservicetest   # 100 blocks
 make RADIO=0 streamtest         # worker, 10 min with `streamtest 600`
 make RADIO=1 airtest ARGS="3 5 2 36864"     # 12 blocks over the air
@@ -61,7 +63,11 @@ none.  Details and the attempt trace are in `STREAMING-LOG.md`.
 
 - Gates 6-8 of `STREAMING-MODEM-PLAN.md`: ARQ integration (`BlockModemPort` over the block
   service), the socket daemon, and the two-radio soak with ARQ traffic.  None of that is
-  modem work; the modem side now carries a whole burst per preamble.
+  modem work; the modem side now carries a whole burst per preamble and takes the mode from
+  that preamble, so the ARQ layer may change waveform or interleaver between bursts without
+  reconfiguring the receiver (only the bandwidth has to match, since nothing in the preamble
+  carries it).
+- `RxBlock` still reports only bytes; the plan's `timestamp_ns` and `snr_db_x10` are absent.
 - `make` builds are unoptimised (`-I$(EXTRA_INC)` with an empty `EXTRA_INC` passes `-O2` as
   an include directory).  Fixing it is a one-line Makefile change; the CMake build is already
   optimised.  Left alone so far because it would change build flags mid-verification.
@@ -83,3 +89,9 @@ none.  Details and the attempt trace are in `STREAMING-LOG.md`.
 - One key-up per burst: the radio keys on the first samples, holds the carrier through the
   blocks and unkeys at `end_of_burst`.  Keying per block would add a settling interval and a
   preamble to every block.
+- Do not pad silence into the sample stream on a momentary empty read.  The radio's ring is
+  empty for milliseconds between reads, and a pad in the middle of a burst is decoded as the
+  next block.  The service now waits 150 ms of dry source, and only pads when a block is
+  what is missing.
+- Never gate a receive window on the configured block size: the burst's own block comes from
+  the preamble, and a mismatch loses the burst silently.

@@ -89,6 +89,15 @@ carrier state from the block that just decoded to the next one, and rejects a bu
 ended on the next block's mini-probe before any bits are emitted, so a transmission of many
 blocks costs one preamble and one search.
 
+**The receiver takes the mode from the preamble, not from its configuration.**  The buffer is
+sized for the longest interleaver block the configured bandwidth can carry, and the window a
+decode waits for is the block the preamble reports.  A receiver configured for the short
+interleaver therefore decodes a medium or long burst unchanged, and three bursts of different
+waveforms can follow one another on one configuration.  The one value that must match is the
+**bandwidth**, which nothing in the preamble carries: it selects the front-end rate plan.  A
+block is delivered at the size it was decoded (`bits` in the data callback is that block's
+own size), which need not be `block_bits()` of the configuration.
+
 Both callbacks run **on the receive thread**.  Keep them short: copy the block and hand it
 to your own worker.  Do not call `stop_receive()` from a callback (it would join the thread
 calling it); do not call `transmit_data()` from a callback (it blocks for the whole
@@ -223,9 +232,13 @@ Notes for that layer:
   `smodemd`).
 - 48 kHz bandwidth transmit is blocked by the Radioberry daemon's fixed 48 kSa/s DUC; the
   receiver handles 48 kHz.
-- The transmitter rate and the receiver rate are set per call from the profile; the
-  receiver recovers the *actual* waveform from the WID, so a sender and receiver that
-  disagree on `waveform_id` still decode, but the ARQ layer should agree out of band.
+- The transmitter rate and the receiver rate are set per call from the profile.  The
+  receiver recovers the waveform, interleaver and constraint length from the preamble, so a
+  receiver configured for another mode of the same bandwidth still decodes; the bandwidth
+  itself must match, and the ARQ layer should still agree the profile out of band.
+- `configure()` may be called again between bursts (stop the receive thread, configure,
+  start it).  It resets the buffers, the continuation and the counters, and reinstalls the
+  radio as the sample source in a radio build.
 - DCD is not an energy detector; do not use it as a squelch for RF.
 
 ## 9. Verification
@@ -238,6 +251,7 @@ Notes for that layer:
 | `make RADIO=0 blockservicetest` | 100 blocks through the block engine |
 | `make RADIO=0 modematest [blocks]` | `transmit_data` stuffing and DCD; a block count drives a multi-block burst and a second burst after a gap |
 | `make RADIO=0 streamtest` | continuous worker, 10-minute run, 293/292 + 1 in flight |
+| `make RADIO=0 profilechangetest` | configure between bursts; short/medium/long reads of one burst; three modes in one stream |
 | `make RADIO=0 largetest` | a 10 kB payload split and reassembled |
 
 Logs for the gate runs are in `STREAMING-LOG.md`.

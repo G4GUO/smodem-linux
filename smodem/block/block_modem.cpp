@@ -65,7 +65,36 @@ bool BlockModem::configure(const BlockProfile &p)
 	m_block_bits = nbits;
 	m_block_bytes = nbits / 8;
 	m_block_samples = (pre_syms + block_syms) * sps;
-	m_block_span_samples = block_syms * sps;
+	m_preamble_samples = pre_syms * sps;
+	m_modem_rate = sr_off[cfg.bw][0] * sps;
+	if (m_modem_rate <= 0) return false;
+
+	// Size the buffer for the longest interleaver block this bandwidth can carry, so the
+	// receiver takes whatever arrives rather than only the configured mode.  The window it
+	// actually waits for is chosen per burst, from the mode the preamble reports.
+	int max_block_syms = 0;
+	for (int w = 0; w < 14; w++) {
+		const Iinfo &ii = iinfo[cfg.bw][w][I_L];
+		if (ii.n_frames <= 0 || ii.n_in_bits <= 0) continue;
+		int syms = 0;
+		if (w == WN_0) {
+			const int nbits = (cfg.bw >= BW_30) ? 4 : 2;
+			const int nchips = (cfg.bw >= BW_30) ? 64 : 32;
+			if (ii.n_bits > 0) syms = (ii.n_bits / nbits) * nchips;
+		} else if (ksym[cfg.bw][w] > 0 && usym[cfg.bw][w] > 0) {
+			syms = ii.n_frames * (ksym[cfg.bw][w] + usym[cfg.bw][w]);
+		}
+		if (syms > max_block_syms) max_block_syms = syms;
+	}
+	if (max_block_syms <= 0) return false;
+	m_max_block_samples = max_block_syms * sps;
+	m_last_block_samples = 0;
+	// One sample of margin: the decoder looks past the last symbol to place it.
+	m_want = (size_t)m_preamble_samples + 512;
+	m_last_probe = std::chrono::steady_clock::now();
+	m_dry = false;
+	m_buf.reserve((size_t)m_max_block_samples + 2 * (size_t)m_preamble_samples + 4096);
+	m_ring_max = (size_t)(2 * (m_max_block_samples + m_preamble_samples));
 	// A preamble may be followed by many blocks; decode what the stream holds.
 	appd_rx_set_max_blocks(64);
 	m_buf.clear();
@@ -228,12 +257,27 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 {
 	if (!m_configured) return std::nullopt;
 	const auto deadline = std::chrono::steady_clock::now() + timeout;
-	const size_t need = (size_t)m_block_samples;
 
-	// The decoder searches this window for a preamble; once locked, the probe positions
-	// are arithmetic.  Keep the window to one block plus a margin so the search cost is
-	// fixed, and slide it rather than letting the buffer grow without limit.
+	// The window the next decode needs.  Before a burst's mode is known that is one
+	// preamble plus a little; once the preamble has been read it is one block of the mode
+	// that burst uses, which may be any mode the bandwidth carries.
 	for (;;) {
+		// A burst that has ended is recognised from the first frame's mini-probe long
+		// before a whole block has arrived.  Without this the receiver would stay deaf
+		// for one old-mode block, which can be longer than the next burst entirely.
+		if (appd_rx_cont_armed() &&
+		    std::chrono::steady_clock::now() - m_last_probe >= std::chrono::milliseconds(50)) {
+			m_last_probe = std::chrono::steady_clock::now();
+			if (!appd_rx_cont_present(m_buf.data(), (int)m_buf.size())) {
+				if (getenv("SMODEM_BLOCK_DEBUG"))
+					fprintf(stderr, "block: continuation probe says the burst ended (len=%zu)\n",
+					        m_buf.size());
+				appd_rx_cont_clear();
+				m_want = (size_t)m_preamble_samples + 512;
+				m_last_attempt = 0;
+			}
+		}
+
 		// Already-decoded blocks waiting for the caller.
 		if (!m_out.empty()) {
 			RxBlock rb;
@@ -243,12 +287,7 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 			return rb;
 		}
 
-		// One attempt per quarter block of new samples: the search costs about half of
-		// that, so the decoder stays ahead of the radio.  A continuation has no preamble
-		// to search for, so it is ready one preamble earlier than a search is -- which is
-		// what lets the last block of a burst decode from the samples that remain.
-		const size_t ready = appd_rx_cont_armed() ? (size_t)m_block_span_samples : need;
-		if (m_buf.size() >= ready && m_buf.size() - m_last_attempt >= need / 4) {
+		if (m_buf.size() >= m_want && m_buf.size() > m_last_attempt) {
 			m_last_attempt = m_buf.size();
 			MConfig parsed{};
 			int bo = 0, start = 0, consumed = 0;
@@ -266,15 +305,24 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 				ok = appd_rx_process_ex(m_buf.data(), (int)m_buf.size(), parsed, bo,
 				                        start, consumed);
 			}
+			const int span = appd_rx_last_block_samples();
+			const int pre = appd_rx_last_pre_samples();
 			if (getenv("SMODEM_BLOCK_DEBUG"))
-				fprintf(stderr, "block: attempt len=%zu start=%d consumed=%d ok=%d blocks=%zu\n",
-				        m_buf.size(), start, consumed, (int)ok, g_blocks.size());
+				fprintf(stderr, "block: attempt len=%zu want=%zu start=%d consumed=%d ok=%d "
+				        "blocks=%zu span=%d pre=%d\n",
+				        m_buf.size(), m_want, start, consumed, (int)ok, g_blocks.size(),
+				        span, pre);
 			modem_set_output_hook(0);
 			if (ok && consumed > 0) {
 				// The rest of the buffer starts where this decode stopped, which is the
 				// point the demodulator's continuation state describes.
 				const size_t take = std::min((size_t)consumed, m_buf.size());
 				m_buf.erase(m_buf.begin(), m_buf.begin() + (long)take);
+				if (span > 0) m_last_block_samples = span;
+				// The next block of this burst is one block long, with no preamble of its
+				// own: everything from here is arithmetic.
+				m_want = (size_t)appd_rx_cont_block_samples() + 512;
+				if (m_want <= 512) m_want = (size_t)m_preamble_samples + 512;
 				m_decoded += (long)g_blocks.size();
 				for (auto &b : g_blocks) m_out.push_back(std::move(b));
 				m_last_attempt = 0;
@@ -291,17 +339,26 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 				appd_rx_cont_clear();
 				m_failed++;
 				const int lock = appd_rx_last_sync();
-				if (lock > 0) {
-					// A preamble was found but the block was not complete: keep the buffer
-					// from the preamble (the probe positions follow arithmetically) and wait
-					// for the rest instead of sliding the lock away.
+				if (span > 0 && pre > 0) {
+					// The preamble was read, so the mode and its block length are known:
+					// keep the burst and wait for one whole block of it.
+					if (lock > 0) m_buf.erase(m_buf.begin(), m_buf.begin() + lock);
+					m_want = (size_t)pre + (size_t)span + 512;
+					m_last_attempt = m_buf.size();
+				} else if (lock > 0) {
+					// A preamble was found but could not be read in this window: keep from
+					// it and wait for the rest.
 					m_buf.erase(m_buf.begin(), m_buf.begin() + lock);
+					m_want = (size_t)m_preamble_samples + 512;
+					m_last_attempt = m_buf.size();
+				} else if (m_buf.size() > (size_t)m_preamble_samples) {
+					// Nothing locked: advance a quarter preamble so the next search covers
+					// new ground rather than the same noise.
+					m_buf.erase(m_buf.begin(), m_buf.begin() + m_preamble_samples / 4);
+					m_want = (size_t)m_preamble_samples + 512;
 					m_last_attempt = 0;
-				} else if (m_buf.size() > need) {
-					// Nothing locked: advance a quarter block so the next search covers new
-					// ground rather than the same noise.
-					m_buf.erase(m_buf.begin(), m_buf.begin() + (long)(need / 4));
-					m_last_attempt = 0;
+				} else {
+					m_want = (size_t)m_preamble_samples + 512;
 				}
 			}
 		}
@@ -312,13 +369,32 @@ std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeo
 		const int got = read_samples(want);
 		if (got > 0) {
 			m_padded = false;
+			m_dry = false;
 			continue;
 		}
-		if (!m_padded && m_buf.size() >= ready) {
-			// The source has run dry but the decoder still wants a few samples past the
-			// last frame to place the block end; a real receiver would hear the gap
-			// between bursts, so pad with silence and try again.
-			m_buf.insert(m_buf.end(), 2048, fcmplx{0.0f, 0.0f});
+		// A source with nothing ready is not the same as a source that has ended: the
+		// radio's ring is empty for a few milliseconds between reads, and silence padded
+		// into the middle of a burst would be decoded as data.
+		const auto now = std::chrono::steady_clock::now();
+		if (!m_dry) {
+			m_dry = true;
+			m_dry_since = now;
+			if (getenv("SMODEM_BLOCK_DEBUG"))
+				fprintf(stderr, "block: source dry buf=%zu want=%zu padded=%d cont=%d span=%d\n",
+				        m_buf.size(), m_want, (int)m_padded, (int)appd_rx_cont_armed(),
+				        appd_rx_cont_block_samples());
+		}
+		const bool ended = (now - m_dry_since) >= std::chrono::milliseconds(150);
+		// Padding is for the end of a burst only, when a block is what is missing; it must
+		// never be added while the receiver is still waiting for a preamble.
+		const bool waiting_for_block = m_want > (size_t)m_preamble_samples + 512;
+		if (!m_padded && ended && waiting_for_block && !m_buf.empty() &&
+		    m_buf.size() + 4096 >= m_want) {
+			// The decoder still wants a few samples past the last frame to place the block
+			// end; a real receiver would hear the gap between bursts.
+			if (getenv("SMODEM_BLOCK_DEBUG"))
+				fprintf(stderr, "block: padding silence, buf=%zu want=%zu\n", m_buf.size(), m_want);
+			m_buf.insert(m_buf.end(), 4096, fcmplx{0.0f, 0.0f});
 			m_padded = true;
 			continue;
 		}

@@ -404,4 +404,55 @@ not started), one search that locks (`consumed=98560`), then one continuation pe
 - Gates 6-8 of the plan (ARQ integration, socket daemon, two-radio soak) are unchanged and
   still belong to the ARQ task.
 
+## Adaptive receive window (third session)
+
+The service sized its receive window in `configure()` from the configured profile, while the
+demodulator took the block length from the preamble.  Measured with a two-block medium burst:
+
+| receiver configured | delivered | bit errors |
+|---|---|---|
+| short (4 frames) | 0 of 1536 bytes | - |
+| medium (16 frames), matching | 1536 of 1536 | 0 |
+| long (64 frames) | 0 of 1536 bytes | - |
+
+Configured too small, the attempt fired before a whole block was buffered and the failure
+path slid the buffer past the burst; configured too large, the gate waited for a window the
+burst never filled.  A stream of three bursts (short, long, medium) with the receiver
+configured for none of them delivered the first two and lost the third: after the long block
+the service waited a whole long block before looking again, and the short next burst was
+over by then.
+
+### Design
+
+- `BlockModem::configure()` reserves the buffer and the sample ring for the **longest
+  interleaver block the bandwidth can carry** (max over waveform IDs of `I_L` frames times
+  `K + U` symbols).  Memory is the worst case, once.
+- The window a decode waits for comes from the burst: `appd_rx_last_pre_samples()` and
+  `appd_rx_last_block_samples()` after a search, `appd_rx_cont_block_samples()` while a
+  continuation is armed.  Before a preamble has been read the window is one preamble plus a
+  little, which is all a search needs.
+- `appd_rx_cont_present()` answers "is this burst still there?" from the first frame's
+  mini-probe in a few hundred samples, so the receiver does not stay deaf for one old-mode
+  block waiting on a transmission that has ended.
+- Silence padding now needs a **sustained** dry source (150 ms) and only applies while a
+  block is what is missing.  The first version of this change padded a momentary empty read
+  in the middle of a burst and decoded the zeros as the next block; that is what the air
+  regression below caught.
+
+### Results
+
+| test | result |
+|---|---|
+| `profilechangetest`: four configurations in a row (incl. 3 -> 6 kHz) | PASS, 0 errors each |
+| `profilechangetest`: short/medium/long configuration against one medium burst | 1536 of 1536 bytes, 0 errors, all three |
+| `profilechangetest`: three modes in one stream, configured for none | 3936 of 3936 bytes, 0 errors |
+| `modematest 12`, `blockloop 12`, `consumetest`, `largetest`, `streamtest 60`, `blockservicetest` | PASS |
+| air, one preamble + 12 blocks | 0 errors of 36,864, 24.0 s air / 24.1 s decode |
+| air, one preamble + 24 blocks | 0 errors of 73,728, 47.0 s / 47.1 s |
+| air, long interleaver, 2 blocks | 0 errors of 49,152 |
+
+DCD loss timing now follows the block that was actually decoded (`Modem::block_period_ms`),
+which also fixes the old use of the 3 kHz symbol rate for every bandwidth.
+
+
 Nothing has been pushed.  Do not push until the user reviews these logs.

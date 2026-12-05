@@ -16,13 +16,16 @@ int Modem::configure(const ModemConfig &c)
 	p.waveform_id = c.waveform_id;
 	p.interleaver = c.interleaver;
 	p.constraint_length = c.constraint_length;
-	if (!m_block.configure(p)) return MODEM_ERR_CONFIG;
-	if (m_block.block_bits() <= 0 || (m_block.block_bits() % 8) != 0) return MODEM_ERR_CONFIG;
+	if (!m_block.configure(p)) {
+		m_last_error = MODEM_ERR_CONFIG;
+		return MODEM_ERR_CONFIG;
+	}
+	if (m_block.block_bits() <= 0 || (m_block.block_bits() % 8) != 0) {
+		m_last_error = MODEM_ERR_CONFIG;
+		return MODEM_ERR_CONFIG;
+	}
 
-	// DCD drops after a block period and a half with nothing decoded.
-	const double period_s = (double)m_block.block_samples() /
-	                        ((double)sr_off[0][0] * (double)appd_rx_get_sps());
-	m_dcd_timeout_ms = (int)(1500.0 * period_s);
+	m_dcd_timeout_ms = block_period_ms(m_block.block_samples());
 
 #ifdef __RADIO__
 	// The radio by default: the transmitter writes straight to it, the receiver reads it.
@@ -85,16 +88,31 @@ void Modem::stop_receive()
 		if (m_dcd) m_dcd(false);
 }
 
+// One and a half block periods, in milliseconds.  The receive thread's stream runs at the
+// modem rate (symbol rate times samples per symbol), not at a fixed 48 kHz.
+int Modem::block_period_ms(int samples) const
+{
+	const int rate = m_block.modem_rate();
+	if (rate <= 0 || samples <= 0) return 4000;
+	return (int)(1500.0 * (double)samples / (double)rate);
+}
+
 void Modem::rx_loop()
 {
 	auto last_block = std::chrono::steady_clock::now();
 	while (m_run.load()) {
 		std::optional<RxBlock> b = m_block.receive_block(std::chrono::milliseconds(200));
 		if (b) {
+			// The period follows the mode actually decoded, which can differ from the
+			// configured profile when the far end changed format.
+			const int detected = m_block.last_block_samples();
+			if (detected > 0) m_dcd_timeout_ms = block_period_ms(detected);
 			last_block = std::chrono::steady_clock::now();
 			if (!m_dcd_state.exchange(true))
 				if (m_dcd) m_dcd(true);
-			if (m_data) m_data(b->bytes.data(), (size_t)m_block.block_bits());
+			// The block's own size: the mode that was decoded need not be the configured
+			// one, so the configured block size cannot be used to describe this buffer.
+			if (m_data) m_data(b->bytes.data(), b->bytes.size() * 8);
 			continue;
 		}
 		const long quiet = (long)std::chrono::duration_cast<std::chrono::milliseconds>(

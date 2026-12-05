@@ -75,7 +75,7 @@ OBJS        := $(SRCS:$(SRCDIR)/%.cpp=$(OBJDIR)/%.o) \
 DEPS        := $(OBJS:.o=.d)
 
 # --- rules -----------------------------------------------------------------
-.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest blocktable airtest
+.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest profilechangetest blocktable airtest
 
 all: $(BIN)
 
@@ -220,6 +220,15 @@ $(OBJDIR)/modematest: tests/modem_api_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
 
 modematest: $(OBJDIR)/modematest
 	@./$(OBJDIR)/modematest
+
+# Reconfiguring between bursts, and a receiver configured for a mode other than the one
+# that arrives.  Needs SMODEM_NO_READER=1 for long bursts (the loopback queues them at once).
+$(OBJDIR)/profilechangetest: tests/profile_change_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
+	@echo "  CXX     tests/profile_change_test.cpp"
+	$(Q)$(CC) $(CXXFLAGS) tests/profile_change_test.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+profilechangetest: $(OBJDIR)/profilechangetest
+	@SMODEM_NO_READER=1 ./$(OBJDIR)/profilechangetest
 
 $(OBJDIR)/blocktable: tests/block_table.cpp $(OBJS_NOMAIN) | $(OBJDIR)
 	@echo "  CXX     tests/block_table.cpp"

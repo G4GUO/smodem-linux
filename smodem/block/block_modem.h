@@ -52,7 +52,12 @@ public:
 	const BlockProfile &profile() const { return m_profile; }
 	int block_bytes() const { return m_block_bytes; }
 	int block_bits() const { return m_block_bits; }
+	// The configured profile's block, in samples.  What the receiver actually waits for is
+	// the block of the mode it detects; see last_block_samples().
 	int block_samples() const { return m_block_samples; }
+	int last_block_samples() const { return m_last_block_samples; }
+	// Samples per second of the modem's own stream (symbol rate times samples/symbol).
+	int modem_rate() const { return m_modem_rate; }
 
 	// Zero-pads a short block to block_bytes().  end_of_burst unkeys the transmitter
 	// after this block; consecutive blocks with false keep the carrier up.
@@ -81,8 +86,15 @@ private:
 	bool    m_configured = false;
 	int     m_block_bytes = 0;
 	int     m_block_bits = 0;
-	int     m_block_samples = 0;      // preamble + one block, what a search needs
-	int     m_block_span_samples = 0; // one block, what a continuation needs
+	int     m_block_samples = 0;      // the configured profile: preamble + one block
+	int     m_max_block_samples = 0;  // longest block this bandwidth can carry
+	int     m_preamble_samples = 0;
+	int     m_modem_rate = 0;
+	int     m_last_block_samples = 0; // block of the mode last decoded
+	size_t  m_want = 0;               // samples the next decode needs before it is tried
+	std::chrono::steady_clock::time_point m_last_probe;   // burst-presence check pacing
+	std::chrono::steady_clock::time_point m_dry_since;    // first empty read of a dry spell
+	bool    m_dry = false;
 	int     m_sps = 1;
 	std::vector<fcmplx> m_buf;
 	std::deque<std::vector<uint8_t>> m_out;   // decoded blocks waiting for the caller

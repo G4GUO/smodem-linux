@@ -74,6 +74,8 @@ public:
 
 private:
 	void rx_loop();
+	// DCD loss interval for a block of this many samples: one and a half block periods.
+	int block_period_ms(int samples) const;
 
 	BlockModem m_block;
 	std::thread m_thread;

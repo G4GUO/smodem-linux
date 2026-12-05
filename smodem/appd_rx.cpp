@@ -36,6 +36,15 @@ static int g_span_end = 0;
 // Where the last search locked, even if the decode then failed: a caller can keep the
 // buffer from there and wait for the rest of the block instead of re-searching.
 static int g_last_sync = 0;
+// The mode the last call read from the preamble, in samples of the supplied stream: one
+// interleaver block, and the preamble ahead of it.  A streaming service sizes its window
+// from these rather than from its own configuration, so one receiver can take any mode
+// the bandwidth carries.  Zero when no preamble was read.
+static int g_last_block_samples = 0;
+static int g_last_pre_samples = 0;
+
+int appd_rx_last_block_samples(void) { return g_last_block_samples; }
+int appd_rx_last_pre_samples(void) { return g_last_pre_samples; }
 // How many interleaver blocks one preamble may be followed by.  1 keeps the old
 // single-block behaviour; a larger value decodes a continuous multi-block transmission.
 static int m_max_blocks = 1;
@@ -57,10 +66,14 @@ struct RxContState {
 	float   w_cfo = 0.0f;           // carrier offset, radians per symbol
 	fcmplx  derot = {1.0f, 0.0f};   // carrier phase at the preamble's first symbol
 	double  sym_base = 0.0;         // symbols from that preamble to the buffer's sample 0
+	int     block_samples = 0;      // one interleaver block of this burst, in samples
 };
 static RxContState g_cont;
 
 bool appd_rx_cont_armed(void) { return g_cont.armed; }
+
+int appd_rx_cont_block_samples(void) { return g_cont.armed ? g_cont.block_samples : 0; }
+
 
 void appd_rx_cont_clear(void) { g_cont.armed = false; }
 
@@ -149,6 +162,50 @@ static fcmplx interp(const fcmplx *s, int len, float idx)
 	r.re = w0 * a.re + w1 * b.re + w2 * c.re + w3 * d.re;
 	r.im = w0 * a.im + w1 * b.im + w2 * c.im + w3 * d.im;
 	return r;
+}
+
+// Is the burst the continuation describes still at the start of this buffer?  The first
+// frame's mini-probe is known, so its correlation answers that with a few hundred samples
+// -- long before a whole block has arrived.  True also means "cannot tell yet".
+bool appd_rx_cont_present(const fcmplx *s, int len)
+{
+	if (!g_cont.armed || !s || len <= 0) return true;
+	if (g_cont.wn <= WN_0 || g_cont.wn >= 14 || g_cont.ilen < 0 || g_cont.ilen >= 4)
+		return false;
+	const int K = ksym[m_bw][g_cont.wn];
+	if (K <= 0 || len < (K + 4) * m_sps) return true;   // not enough of the block yet
+	MConfig cfg{};
+	cfg.bw = (Bw)m_bw;
+	cfg.wn = (Wn)g_cont.wn;
+	cfg.ilen = (Ilen)g_cont.ilen;
+	cfg.ck = (Ck)g_cont.ck;
+	fcmplx probe[576], aprobe[576];
+	if (create_mini_probe(cfg, probe, aprobe) != K) return true;
+	const int long_frames = iinfo[m_bw][g_cont.wn][I_L].n_frames;
+	const fcmplx *pr = (g_cont.ilen == I_L && long_frames == 1) ? aprobe : probe;
+	float best = 0.0f;
+	for (float d = g_cont.bestd - 1.5f; d <= g_cont.bestd + 1.5f; d += 0.1f) {
+		fcmplx acc = {0, 0};
+		float en = 0;
+		for (int i = 0; i < K; i++) {
+			const double a = -(double)g_cont.w_cfo * (double)i;
+			fcmplx r = cmul(interp(s, len, (float)(m_sps * i) + d), g_cont.derot);
+			const float c = cosf((float)a), sn = sinf((float)a);
+			fcmplx q;
+			q.re = r.re * c - r.im * sn;
+			q.im = r.re * sn + r.im * c;
+			r = q;
+			acc.re += r.re * pr[i].re + r.im * pr[i].im;
+			acc.im += r.im * pr[i].re - r.re * pr[i].im;
+			en += r.re * r.re + r.im * r.im;
+		}
+		if (en <= 0) continue;
+		const float norm = sqrtf(acc.re * acc.re + acc.im * acc.im) / sqrtf(en * (float)K);
+		if (norm > best) best = norm;
+	}
+	if (getenv("APPDRX_DEBUG"))
+		fprintf(stderr, "appd_rx: continuation probe norm %.3f (len=%d)\n", best, len);
+	return best >= 0.35f;
 }
 
 static int nearest(const fcmplx &s, const fcmplx *map, int n)
@@ -858,6 +915,8 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 	g_last_sync = 0;
 	g_span_start = 0;
 	g_span_end = 0;
+	g_last_block_samples = 0;
+	g_last_pre_samples = 0;
 	if (!m_valid || len < m_sps * m_L * 10)
 		return false;
 
@@ -1353,6 +1412,11 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 	if (wn != WN_0 && (K <= 0 || U <= 0 || frames <= 0))
 		return false;
 
+	// What this burst needs, for a caller that has to decide whether more samples are
+	// still on the way.  Reported before the block is checked against the buffer.
+	g_last_pre_samples = pre_syms * m_sps;
+	g_last_block_samples = frames * (K + U) * m_sps;
+
 	// Waveform 0: no mini-probes; 32-chip (low bandwidth) or 64-chip (high
 	// bandwidth) Walsh symbols follow the preamble directly.
 	if (wn == WN_0) {
@@ -1360,6 +1424,7 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 		const int nchips = (m_bw >= BW_30) ? 64 : 32;
 		const int nsym = depth / nbits;
 		if (depth % nbits) return false;
+		g_last_block_samples = nsym * nchips * m_sps;
 
 		std::vector<FLT> wllr;
 		wllr.reserve((size_t)depth);
@@ -2100,6 +2165,7 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 		g_cont.w_cfo = w_cfo;
 		g_cont.derot = derot;
 		g_cont.sym_base = sym_base + (double)(g_span_end - g_span_start) / (double)m_sps;
+		g_cont.block_samples = g_last_block_samples;
 	}
 	if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: decoded %d block(s)\n", blocks_out);
 	return blocks_out > 0;
