@@ -48,7 +48,8 @@ static uint32_t rng = 0x13579bdfu;
 static uint32_t rnd(void) { rng = rng * 1664525u + 1013904223u; return rng; }
 
 // ---- AWGN / BER harness -------------------------------------------------
-static double   g_ebn0_db = -1.0;      // < 0: no noise
+static double   g_ebn0_db = -1.0;      // used only when g_noise is set
+static bool     g_noise    = false;    // SAMPLE_EBN0 given at all
 static int      g_trials = 1;
 static uint32_t g_nseed = 0x9e3779b9u;
 
@@ -442,7 +443,7 @@ static bool run(int bw, int wn, int ilen, int ck, bool verbose)
 	g_raw_bits = 0;
 	g_raw_err = 0;
 
-	if (g_ebn0_db >= 0.0) {
+	if (g_noise) {
 		// Calibration: the transmitted symbol energy at the matched-filter output is
 		// (0.5/peak)^2 * Esym (the shaper emits 0.5/peak, the matched filter is unit
 		// energy).  For a code rate R and m bits per symbol,
@@ -668,7 +669,7 @@ int main(int argc, char **argv)
 	const int only_wn = (argc > argi + 1) ? atoi(argv[argi + 1]) : -1;
 
 	const char *eb = getenv("SAMPLE_EBN0");
-	if (eb && *eb) g_ebn0_db = atof(eb);
+	if (eb && *eb) { g_ebn0_db = atof(eb); g_noise = true; }
 	const char *tr = getenv("SAMPLE_TRIALS");
 	if (tr && *tr) g_trials = atoi(tr);
 	if (g_trials < 1) g_trials = 1;
