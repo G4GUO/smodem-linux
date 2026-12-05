@@ -51,6 +51,10 @@ static double chan_apply_float(std::vector<fcmplx> &v, double fs, bool verbose)
 	}
 	// SAMPLE_CFO: a carrier offset in Hz, like two free-running radios have.
 	if (getenv("SAMPLE_CFO")) hc.offset_hz = atof(getenv("SAMPLE_CFO"));
+	// Diagnostic: force the second path's delay, to separate fractional-delay effects.
+	if (getenv("SAMPLE_DELAY_MS") && hc.n_paths > 1)
+		hc.delay_ms[1] = atof(getenv("SAMPLE_DELAY_MS"));
+	if (getenv("SAMPLE_DOPPLER_HZ")) hc.doppler_hz = atof(getenv("SAMPLE_DOPPLER_HZ"));
 	if (hc.n_paths <= 1 && hc.doppler_hz <= 0 && hc.offset_hz == 0) return 1.0;
 	// Vary the channel realisation with the trial seed so a BER run averages over
 	// fading realisations, not just noise.  SAMPLE_CHAN_SEED pins it.
@@ -270,6 +274,9 @@ static bool run(int bw, int wn, int ilen, int ck, bool verbose)
 				return false;
 			}
 			if (getenv("SAMPLE_CFO")) hc.offset_hz = atof(getenv("SAMPLE_CFO"));
+			if (getenv("SAMPLE_DELAY_MS") && hc.n_paths > 1)
+				hc.delay_ms[1] = atof(getenv("SAMPLE_DELAY_MS"));
+			if (getenv("SAMPLE_DOPPLER_HZ")) hc.doppler_hz = atof(getenv("SAMPLE_DOPPLER_HZ"));
 			if (hc.n_paths > 1 || hc.doppler_hz > 0 || hc.offset_hz != 0) {
 				unsigned seed = 1;
 				if (getenv("SAMPLE_CHAN_SEED")) seed = (unsigned)atoi(getenv("SAMPLE_CHAN_SEED"));

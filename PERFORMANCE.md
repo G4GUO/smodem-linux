@@ -112,3 +112,58 @@ evidence points at two places, in this order:
 3. Make the CIR window follow the mode and the channel instead of a fixed 8 taps.
 4. Only then: the 1e-5 campaign — enough bits per point (about 1e6) for 1e-5 confidence, all
    waveforms and both interleavers, against the standard's Table D-LXIV points.
+
+## Where the floor comes from (measured after the first pass)
+
+The first pass blamed within-frame fading.  That is only half of it, and not the dominant
+half.  The diagnostic sequence was:
+
+1. **The failures are channel realisations, not noise or payload.**  At 30 dB Eb/N0 with the
+   Poor channel, pinning the channel seed (`SAMPLE_CHAN_SEED`) makes whole trials pass or
+   fail: seed 1 gives 10/10 bad blocks, seeds 0 and 2-7 give 0/10.  A failing realisation
+   fails at any SNR, which is the signature of a structural limit rather than a noise floor.
+2. **The residual is present on a static channel.**  On the noiseless three-path profile at
+   30 dB the EVM is a flat 17 % across the block; it is not growing with time, it is simply
+   there.  On the fading channel the EVM also *grows across the block* (6 % -> 16 %,
+   8 % -> 28 %), which is the within-frame component on top.
+3. **A delay sweep on a static two-path channel at 40 dB isolates the cause.**  Forcing the
+   second path's delay (`SAMPLE_DELAY_MS`) and the Doppler (`SAMPLE_DOPPLER_HZ`):
+
+   | second path delay | EVM | recovered CIR (taps 0..7) |
+   |---|---|---|
+   | 4.0 symbols (integer) | 5.0 % | 14402, 328, 0, -330, 14363, 279, 0, 0 |
+   | 4.8 symbols | 8.0 % | 13247, 0, 417, -1144, 3502, 12248, -1881, 652 |
+   | 6.0 symbols (integer) | 7.0 % | two paths, wider spread |
+   | 8.0 symbols | 72 % | at the 8-tap window edge |
+
+   Even the integer delay leaves 5 % EVM: the probe residual is 3.7 % of the tap amplitude
+   (sigma = 536 against h0 = 14402), so the T-spaced model does not fit the received probe
+   to better than about -26 dB.  A fractional delay adds 3 percentage points on top because
+   the ideal fractional-delay response is an infinite sinc and the 8-tap window truncates it.
+
+**Consequence: a fractionally spaced representation is needed.**  The receiver interpolates
+to one sample per symbol before equalising (`sym_at_d`); at that point a fractional path
+delay and a fractional sampling instant are both modelled by truncated sinc taps, and the
+residue sets an EVM floor around 5 %.  QPSK tolerates that; 16/64/256QAM do not, which is
+exactly the pattern in the tables above (QPSK reaches the Moderate-channel waterfall, 64QAM
+sits at 1.9e-1 for every SNR).  Per-frame CIR tracking, which was the planned next step,
+cannot remove a bias of this size.
+
+Two further defects were found while isolating this:
+
+- **The preamble read is fragile under a 4.5 ms spread.**  With the three-path profile and
+  the second path moved to 1.667 ms, sync still locks (0.60) but `read_preamble` fails
+  outright and the burst is lost, at 30 dB, with no noise.  A 110D receiver has to read the
+  preamble under the standard's static profiles.
+- **The path at the window edge is catastrophic** (8 symbols with L = 8: 72 % EVM).  The
+  window must be chosen from the delay spread, and it must have margin beyond it.
+
+## Revised next step
+
+1. Move the equaliser to **fractionally spaced (T/2) operation**: keep two samples per symbol
+   through the equaliser and derive the CIR at that rate, so fractional delays and the
+   sampling instant are represented without sinc truncation.  This is the change that can
+   move the high-order modes off the floor; nothing upstream of it will.
+2. Make the preamble read robust to the static profiles (multi-path over 4.5 ms).
+3. Then in-frame CIR tracking and per-probe frequency tracking, which address the *fading*
+   component that remains (the growing EVM within a block).
