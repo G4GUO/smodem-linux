@@ -247,13 +247,15 @@ What this says:
   which points at channel tracking rather than noise: the receiver interpolates the CIR
   between mini-probes on a 1 Hz Doppler channel and the 16QAM-and-up modes especially cannot
   hold the constellation.
-- **WN 0 (Walsh) is about 3 dB short on AWGN and has a floor on the poor channel.**  At its
-  required 10 dB Eb/N0 every AWGN cell still loses blocks; nothing fails at 13 dB.  On the
-  poor channel the raw BER sits at 2-10 % at 15-18 dB Eb/N0 and does not fall with SNR -- a
-  floor, not a noise limit: a delayed echo lands a copy of the previous Walsh symbol on a
-  *different* codeword (cyclic shifts of Walsh codes are codewords), so the coherent
-  correlation picks the wrong hypothesis.  Both are measured correctly now; see the note
-  below about the earlier, wrong test point.
+- **WN 0 (Walsh) is about 3 dB short on AWGN and has a floor on a *varying* two-path
+  channel.**  At its required 10 dB Eb/N0 every AWGN cell still loses blocks; nothing fails at
+  13 dB.  On the poor channel the raw BER sits at 2-10 % at 15-18 dB Eb/N0 and does not fall
+  with SNR.  The floor is specific to multipath *and* a changing channel: a static two-path
+  channel at 30 dB is error-free (raw 0.0), a single fading path at 0.25-1 Hz is nearly so
+  (8.7e-5 to 6.9e-4), and only the two together give the 3-4 %.  A one-shot MMSE equaliser
+  built from the preamble CIR does not help (measured, then reverted): by the time the echo's
+  relative phase has moved, that CIR is stale.  The fix is CIR tracking within the block, the
+  same missing piece the QAM modes have.
 - **WN 8 (16QAM) is the weakest AWGN mode**: marginal at 16 dB for both K, three of the four
   interleavers; clean at +3 dB.
 - The standard's poor-channel figures assume the long interleaver and five hours of
