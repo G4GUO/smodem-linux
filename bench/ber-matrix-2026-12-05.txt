@@ -1,94 +1,94 @@
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=46 raw_ber=1.123e-03 eq=0
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=40 raw_ber=9.766e-04 eq=2
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=2 raw_ber=4.883e-05 eq=0
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=2 raw_ber=4.883e-05 eq=2
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=12.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=1 raw_ber=2.441e-05 eq=0
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=12.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=1 raw_ber=2.441e-05 eq=2
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=14001 ber=4.558e-01 raw_bits=40960 raw_errors=5986 raw_ber=1.461e-01 eq=0
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=6045 ber=1.968e-01 raw_bits=40960 raw_errors=3774 raw_ber=9.214e-02 eq=2
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=13587 ber=4.423e-01 raw_bits=40960 raw_errors=8310 raw_ber=2.029e-01 eq=0
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=4516 ber=1.470e-01 raw_bits=40960 raw_errors=2469 raw_ber=6.028e-02 eq=2
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=12.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=13273 ber=4.321e-01 raw_bits=40960 raw_errors=7968 raw_ber=1.945e-01 eq=0
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=12.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=4320 ber=1.406e-01 raw_bits=40960 raw_errors=2051 raw_ber=5.007e-02 eq=2
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=14868 ber=4.840e-01 raw_bits=40960 raw_errors=7053 raw_ber=1.722e-01 eq=0
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=1582 ber=5.150e-02 raw_bits=40960 raw_errors=1624 raw_ber=3.965e-02 eq=2
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=14695 ber=4.784e-01 raw_bits=40960 raw_errors=6498 raw_ber=1.586e-01 eq=0
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=30 ber=9.766e-04 raw_bits=40960 raw_errors=583 raw_ber=1.423e-02 eq=2
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=12.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=14608 ber=4.755e-01 raw_bits=40960 raw_errors=6148 raw_ber=1.501e-01 eq=0
-BER bw=0 wn=5 ilen=2 ck=0 EbN0=12.0 N=10 blocks=10 bler=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=282 raw_ber=6.885e-03 eq=2
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=0 ber=0.000e+00 raw_bits=81920 raw_errors=625 raw_ber=7.629e-03 eq=0
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=0 ber=0.000e+00 raw_bits=81920 raw_errors=577 raw_ber=7.043e-03 eq=2
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=0 ber=0.000e+00 raw_bits=81920 raw_errors=96 raw_ber=1.172e-03 eq=0
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=0 ber=0.000e+00 raw_bits=81920 raw_errors=76 raw_ber=9.277e-04 eq=2
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=0 ber=0.000e+00 raw_bits=81920 raw_errors=3 raw_ber=3.662e-05 eq=0
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=0 ber=0.000e+00 raw_bits=81920 raw_errors=6 raw_ber=7.324e-05 eq=2
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=30547 ber=4.972e-01 raw_bits=81920 raw_errors=18213 raw_ber=2.223e-01 eq=0
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=14222 ber=2.315e-01 raw_bits=81920 raw_errors=8277 raw_ber=1.010e-01 eq=2
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=30623 ber=4.984e-01 raw_bits=81920 raw_errors=17254 raw_ber=2.106e-01 eq=0
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=6140 ber=9.993e-02 raw_bits=81920 raw_errors=4557 raw_ber=5.563e-02 eq=2
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=30581 ber=4.977e-01 raw_bits=81920 raw_errors=16510 raw_ber=2.015e-01 eq=0
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=3709 ber=6.037e-02 raw_bits=81920 raw_errors=2979 raw_ber=3.636e-02 eq=2
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=1 decoded_bits=55296 bit_errors=27574 ber=4.987e-01 raw_bits=73728 raw_errors=18268 raw_ber=2.478e-01 eq=0
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=1 decoded_bits=55296 bit_errors=13574 ber=2.455e-01 raw_bits=73728 raw_errors=10105 raw_ber=1.371e-01 eq=2
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=30506 ber=4.965e-01 raw_bits=81920 raw_errors=18209 raw_ber=2.223e-01 eq=0
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=7507 ber=1.222e-01 raw_bits=81920 raw_errors=6379 raw_ber=7.787e-02 eq=2
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=30695 ber=4.996e-01 raw_bits=81920 raw_errors=17573 raw_ber=2.145e-01 eq=0
-BER bw=0 wn=6 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 decoded_bits=61440 bit_errors=6216 ber=1.012e-01 raw_bits=81920 raw_errors=5350 raw_ber=6.531e-02 eq=2
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=9.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=6 ber=4.883e-05 raw_bits=163840 raw_errors=2501 raw_ber=1.526e-02 eq=0
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=9.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=0 ber=0.000e+00 raw_bits=163840 raw_errors=2288 raw_ber=1.396e-02 eq=2
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=0 ber=0.000e+00 raw_bits=163840 raw_errors=731 raw_ber=4.462e-03 eq=0
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=0 ber=0.000e+00 raw_bits=163840 raw_errors=596 raw_ber=3.638e-03 eq=2
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=0 ber=0.000e+00 raw_bits=163840 raw_errors=108 raw_ber=6.592e-04 eq=0
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=0 ber=0.000e+00 raw_bits=163840 raw_errors=89 raw_ber=5.432e-04 eq=2
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=9.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=61997 ber=5.045e-01 raw_bits=163840 raw_errors=49028 raw_ber=2.992e-01 eq=0
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=9.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=41916 ber=3.411e-01 raw_bits=163840 raw_errors=20974 raw_ber=1.280e-01 eq=2
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=61860 ber=5.034e-01 raw_bits=163840 raw_errors=48494 raw_ber=2.960e-01 eq=0
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=26275 ber=2.138e-01 raw_bits=163840 raw_errors=16183 raw_ber=9.877e-02 eq=2
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=61595 ber=5.013e-01 raw_bits=163840 raw_errors=48112 raw_ber=2.937e-01 eq=0
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=14489 ber=1.179e-01 raw_bits=163840 raw_errors=12676 raw_ber=7.737e-02 eq=2
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=9.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=61246 ber=4.984e-01 raw_bits=163840 raw_errors=53330 raw_ber=3.255e-01 eq=0
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=9.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=41773 ber=3.399e-01 raw_bits=163840 raw_errors=16141 raw_ber=9.852e-02 eq=2
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=61012 ber=4.965e-01 raw_bits=163840 raw_errors=54263 raw_ber=3.312e-01 eq=0
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=26218 ber=2.134e-01 raw_bits=163840 raw_errors=12296 raw_ber=7.505e-02 eq=2
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=61257 ber=4.985e-01 raw_bits=163840 raw_errors=54027 raw_ber=3.298e-01 eq=0
-BER bw=0 wn=8 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 decoded_bits=122880 bit_errors=14878 ber=1.211e-01 raw_bits=163840 raw_errors=8756 raw_ber=5.344e-02 eq=2
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=121 ber=6.565e-04 raw_bits=245760 raw_errors=7662 raw_ber=3.118e-02 eq=0
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=895 ber=4.856e-03 raw_bits=245760 raw_errors=8403 raw_ber=3.419e-02 eq=2
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=0 ber=0.000e+00 raw_bits=245760 raw_errors=3172 raw_ber=1.291e-02 eq=0
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=0 ber=0.000e+00 raw_bits=245760 raw_errors=3450 raw_ber=1.404e-02 eq=2
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=0 ber=0.000e+00 raw_bits=245760 raw_errors=800 raw_ber=3.255e-03 eq=0
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=0 ber=0.000e+00 raw_bits=245760 raw_errors=930 raw_ber=3.784e-03 eq=2
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=92069 ber=4.995e-01 raw_bits=245760 raw_errors=83848 raw_ber=3.412e-01 eq=0
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=78981 ber=4.285e-01 raw_bits=245760 raw_errors=32949 raw_ber=1.341e-01 eq=2
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=92333 ber=5.009e-01 raw_bits=245760 raw_errors=82875 raw_ber=3.372e-01 eq=0
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=61477 ber=3.335e-01 raw_bits=245760 raw_errors=26207 raw_ber=1.066e-01 eq=2
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=91889 ber=4.985e-01 raw_bits=245760 raw_errors=84248 raw_ber=3.428e-01 eq=0
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=48724 ber=2.643e-01 raw_bits=245760 raw_errors=22130 raw_ber=9.005e-02 eq=2
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=92361 ber=5.011e-01 raw_bits=245760 raw_errors=95207 raw_ber=3.874e-01 eq=0
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=81716 ber=4.433e-01 raw_bits=245760 raw_errors=38805 raw_ber=1.579e-01 eq=2
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=92461 ber=5.016e-01 raw_bits=245760 raw_errors=96586 raw_ber=3.930e-01 eq=0
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=70255 ber=3.812e-01 raw_bits=245760 raw_errors=34769 raw_ber=1.415e-01 eq=2
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=92246 ber=5.005e-01 raw_bits=245760 raw_errors=95749 raw_ber=3.896e-01 eq=0
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=51569 ber=2.798e-01 raw_bits=245760 raw_errors=22930 raw_ber=9.330e-02 eq=2
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=27171 ber=6.634e-02 raw_bits=460800 raw_errors=12342 raw_ber=2.678e-02 eq=0
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=87620 ber=2.139e-01 raw_bits=460800 raw_errors=18168 raw_ber=3.943e-02 eq=2
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=17.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=754 ber=1.841e-03 raw_bits=460800 raw_errors=5192 raw_ber=1.127e-02 eq=0
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=17.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=9837 ber=2.402e-02 raw_bits=460800 raw_errors=7112 raw_ber=1.543e-02 eq=2
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=19.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=24 ber=5.859e-05 raw_bits=460800 raw_errors=1544 raw_ber=3.351e-03 eq=0
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=19.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=410 ber=1.001e-03 raw_bits=460800 raw_errors=2041 raw_ber=4.429e-03 eq=2
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=204936 ber=5.003e-01 raw_bits=460800 raw_errors=199718 raw_ber=4.334e-01 eq=0
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=204509 ber=4.993e-01 raw_bits=460800 raw_errors=71973 raw_ber=1.562e-01 eq=2
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=17.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=204399 ber=4.990e-01 raw_bits=460800 raw_errors=199448 raw_ber=4.328e-01 eq=0
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=17.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=202303 ber=4.939e-01 raw_bits=460800 raw_errors=63679 raw_ber=1.382e-01 eq=2
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=19.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=204470 ber=4.992e-01 raw_bits=460800 raw_errors=201570 raw_ber=4.374e-01 eq=0
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=19.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=200460 ber=4.894e-01 raw_bits=460800 raw_errors=62412 raw_ber=1.354e-01 eq=2
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=204404 ber=4.990e-01 raw_bits=460800 raw_errors=193073 raw_ber=4.190e-01 eq=0
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=204271 ber=4.987e-01 raw_bits=460800 raw_errors=87101 raw_ber=1.890e-01 eq=2
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=17.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=204691 ber=4.997e-01 raw_bits=460800 raw_errors=192948 raw_ber=4.187e-01 eq=0
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=17.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=204157 ber=4.984e-01 raw_bits=460800 raw_errors=81972 raw_ber=1.779e-01 eq=2
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=19.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=204612 ber=4.995e-01 raw_bits=460800 raw_errors=195885 raw_ber=4.251e-01 eq=0
-BER bw=0 wn=12 ilen=2 ck=0 EbN0=19.0 N=10 blocks=10 bler=0 decoded_bits=409600 bit_errors=202776 ber=4.951e-01 raw_bits=460800 raw_errors=80663 raw_ber=1.750e-01 eq=2
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=30.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=92347 ber=5.010e-01 raw_bits=245760 raw_errors=92815 raw_ber=3.777e-01 eq=2
-BER bw=0 wn=2 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=3 decoded_bits=5376 bit_errors=16 ber=2.976e-03 raw_bits=21504 raw_errors=3822 raw_ber=1.777e-01 eq=2
-BER bw=0 wn=10 ilen=2 ck=0 EbN0=30.0 N=10 blocks=10 bler=0 decoded_bits=184320 bit_errors=619 ber=3.358e-03 raw_bits=245760 raw_errors=5741 raw_ber=2.336e-02 eq=2
-BER bw=0 wn=2 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=3 decoded_bits=5376 bit_errors=8 ber=1.488e-03 raw_bits=21504 raw_errors=3220 raw_ber=1.497e-01 eq=2
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=46 raw_ber=1.123e-03 eq=0
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=40 raw_ber=9.766e-04 eq=2
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=2 raw_ber=4.883e-05 eq=0
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=2 raw_ber=4.883e-05 eq=2
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=12.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=1 raw_ber=2.441e-05 eq=0
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=12.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=1 raw_ber=2.441e-05 eq=2
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=30720 bit_errors=14001 ber=4.558e-01 raw_bits=40960 raw_errors=5986 raw_ber=1.461e-01 eq=0
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 bad_blocks=4 decoded_bits=30720 bit_errors=6160 ber=2.005e-01 raw_bits=40960 raw_errors=3773 raw_ber=9.211e-02 eq=2
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=30720 bit_errors=13587 ber=4.423e-01 raw_bits=40960 raw_errors=8310 raw_ber=2.029e-01 eq=0
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 bad_blocks=4 decoded_bits=30720 bit_errors=4557 ber=1.483e-01 raw_bits=40960 raw_errors=2467 raw_ber=6.023e-02 eq=2
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=12.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=30720 bit_errors=13273 ber=4.321e-01 raw_bits=40960 raw_errors=7968 raw_ber=1.945e-01 eq=0
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=12.0 N=10 blocks=10 bler=0 bad_blocks=3 decoded_bits=30720 bit_errors=4326 ber=1.408e-01 raw_bits=40960 raw_errors=2042 raw_ber=4.985e-02 eq=2
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=30720 bit_errors=14868 ber=4.840e-01 raw_bits=40960 raw_errors=7053 raw_ber=1.722e-01 eq=0
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 bad_blocks=6 decoded_bits=30720 bit_errors=1531 ber=4.984e-02 raw_bits=40960 raw_errors=1599 raw_ber=3.904e-02 eq=2
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=30720 bit_errors=14695 ber=4.784e-01 raw_bits=40960 raw_errors=6498 raw_ber=1.586e-01 eq=0
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=588 raw_ber=1.436e-02 eq=2
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=12.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=30720 bit_errors=14608 ber=4.755e-01 raw_bits=40960 raw_errors=6148 raw_ber=1.501e-01 eq=0
+BER bw=0 wn=5 ilen=2 ck=0 EbN0=12.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=30720 bit_errors=0 ber=0.000e+00 raw_bits=40960 raw_errors=275 raw_ber=6.714e-03 eq=2
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=61440 bit_errors=0 ber=0.000e+00 raw_bits=81920 raw_errors=625 raw_ber=7.629e-03 eq=0
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=61440 bit_errors=0 ber=0.000e+00 raw_bits=81920 raw_errors=577 raw_ber=7.043e-03 eq=2
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=61440 bit_errors=0 ber=0.000e+00 raw_bits=81920 raw_errors=96 raw_ber=1.172e-03 eq=0
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=61440 bit_errors=0 ber=0.000e+00 raw_bits=81920 raw_errors=76 raw_ber=9.277e-04 eq=2
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=61440 bit_errors=0 ber=0.000e+00 raw_bits=81920 raw_errors=3 raw_ber=3.662e-05 eq=0
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=61440 bit_errors=0 ber=0.000e+00 raw_bits=81920 raw_errors=6 raw_ber=7.324e-05 eq=2
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=61440 bit_errors=30547 ber=4.972e-01 raw_bits=81920 raw_errors=18213 raw_ber=2.223e-01 eq=0
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=61440 bit_errors=13323 ber=2.168e-01 raw_bits=81920 raw_errors=7938 raw_ber=9.690e-02 eq=2
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=61440 bit_errors=30623 ber=4.984e-01 raw_bits=81920 raw_errors=17254 raw_ber=2.106e-01 eq=0
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=61440 bit_errors=5965 ber=9.709e-02 raw_bits=81920 raw_errors=4454 raw_ber=5.437e-02 eq=2
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=61440 bit_errors=30581 ber=4.977e-01 raw_bits=81920 raw_errors=16510 raw_ber=2.015e-01 eq=0
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 bad_blocks=3 decoded_bits=61440 bit_errors=3355 ber=5.461e-02 raw_bits=81920 raw_errors=2922 raw_ber=3.567e-02 eq=2
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=1 bad_blocks=9 decoded_bits=55296 bit_errors=27574 ber=4.987e-01 raw_bits=73728 raw_errors=18268 raw_ber=2.478e-01 eq=0
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=1 bad_blocks=9 decoded_bits=55296 bit_errors=12292 ber=2.223e-01 raw_bits=73728 raw_errors=9767 raw_ber=1.325e-01 eq=2
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=61440 bit_errors=30506 ber=4.965e-01 raw_bits=81920 raw_errors=18209 raw_ber=2.223e-01 eq=0
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=8.0 N=10 blocks=10 bler=0 bad_blocks=8 decoded_bits=61440 bit_errors=7114 ber=1.158e-01 raw_bits=81920 raw_errors=6165 raw_ber=7.526e-02 eq=2
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=61440 bit_errors=30695 ber=4.996e-01 raw_bits=81920 raw_errors=17573 raw_ber=2.145e-01 eq=0
+BER bw=0 wn=6 ilen=2 ck=0 EbN0=10.0 N=10 blocks=10 bler=0 bad_blocks=5 decoded_bits=61440 bit_errors=6340 ber=1.032e-01 raw_bits=81920 raw_errors=5160 raw_ber=6.299e-02 eq=2
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=9.0 N=10 blocks=10 bler=0 bad_blocks=1 decoded_bits=122880 bit_errors=6 ber=4.883e-05 raw_bits=163840 raw_errors=2501 raw_ber=1.526e-02 eq=0
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=9.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=122880 bit_errors=0 ber=0.000e+00 raw_bits=163840 raw_errors=2250 raw_ber=1.373e-02 eq=2
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=122880 bit_errors=0 ber=0.000e+00 raw_bits=163840 raw_errors=731 raw_ber=4.462e-03 eq=0
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=122880 bit_errors=0 ber=0.000e+00 raw_bits=163840 raw_errors=581 raw_ber=3.546e-03 eq=2
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=122880 bit_errors=0 ber=0.000e+00 raw_bits=163840 raw_errors=108 raw_ber=6.592e-04 eq=0
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=122880 bit_errors=0 ber=0.000e+00 raw_bits=163840 raw_errors=82 raw_ber=5.005e-04 eq=2
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=9.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=122880 bit_errors=61997 ber=5.045e-01 raw_bits=163840 raw_errors=49028 raw_ber=2.992e-01 eq=0
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=9.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=122880 bit_errors=40698 ber=3.312e-01 raw_bits=163840 raw_errors=20795 raw_ber=1.269e-01 eq=2
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=122880 bit_errors=61860 ber=5.034e-01 raw_bits=163840 raw_errors=48494 raw_ber=2.960e-01 eq=0
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=122880 bit_errors=25189 ber=2.050e-01 raw_bits=163840 raw_errors=16127 raw_ber=9.843e-02 eq=2
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=122880 bit_errors=61595 ber=5.013e-01 raw_bits=163840 raw_errors=48112 raw_ber=2.937e-01 eq=0
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 bad_blocks=9 decoded_bits=122880 bit_errors=14229 ber=1.158e-01 raw_bits=163840 raw_errors=12569 raw_ber=7.672e-02 eq=2
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=9.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=122880 bit_errors=61246 ber=4.984e-01 raw_bits=163840 raw_errors=53330 raw_ber=3.255e-01 eq=0
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=9.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=122880 bit_errors=40993 ber=3.336e-01 raw_bits=163840 raw_errors=16165 raw_ber=9.866e-02 eq=2
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=122880 bit_errors=61012 ber=4.965e-01 raw_bits=163840 raw_errors=54263 raw_ber=3.312e-01 eq=0
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=122880 bit_errors=25270 ber=2.056e-01 raw_bits=163840 raw_errors=12278 raw_ber=7.494e-02 eq=2
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=122880 bit_errors=61257 ber=4.985e-01 raw_bits=163840 raw_errors=54027 raw_ber=3.298e-01 eq=0
+BER bw=0 wn=8 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=122880 bit_errors=14054 ber=1.144e-01 raw_bits=163840 raw_errors=8713 raw_ber=5.318e-02 eq=2
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 bad_blocks=6 decoded_bits=184320 bit_errors=121 ber=6.565e-04 raw_bits=245760 raw_errors=7662 raw_ber=3.118e-02 eq=0
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 bad_blocks=8 decoded_bits=184320 bit_errors=144 ber=7.813e-04 raw_bits=245760 raw_errors=7504 raw_ber=3.053e-02 eq=2
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=184320 bit_errors=0 ber=0.000e+00 raw_bits=245760 raw_errors=3172 raw_ber=1.291e-02 eq=0
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=184320 bit_errors=0 ber=0.000e+00 raw_bits=245760 raw_errors=3051 raw_ber=1.241e-02 eq=2
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=184320 bit_errors=0 ber=0.000e+00 raw_bits=245760 raw_errors=800 raw_ber=3.255e-03 eq=0
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 bad_blocks=0 decoded_bits=184320 bit_errors=0 ber=0.000e+00 raw_bits=245760 raw_errors=747 raw_ber=3.040e-03 eq=2
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=92069 ber=4.995e-01 raw_bits=245760 raw_errors=83848 raw_ber=3.412e-01 eq=0
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=76892 ber=4.172e-01 raw_bits=245760 raw_errors=32187 raw_ber=1.310e-01 eq=2
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=92333 ber=5.009e-01 raw_bits=245760 raw_errors=82875 raw_ber=3.372e-01 eq=0
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=56139 ber=3.046e-01 raw_bits=245760 raw_errors=25457 raw_ber=1.036e-01 eq=2
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=91889 ber=4.985e-01 raw_bits=245760 raw_errors=84248 raw_ber=3.428e-01 eq=0
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=44737 ber=2.427e-01 raw_bits=245760 raw_errors=21368 raw_ber=8.695e-02 eq=2
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=92361 ber=5.011e-01 raw_bits=245760 raw_errors=95207 raw_ber=3.874e-01 eq=0
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=11.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=79872 ber=4.333e-01 raw_bits=245760 raw_errors=38069 raw_ber=1.549e-01 eq=2
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=92461 ber=5.016e-01 raw_bits=245760 raw_errors=96586 raw_ber=3.930e-01 eq=0
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=13.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=68226 ber=3.701e-01 raw_bits=245760 raw_errors=34223 raw_ber=1.393e-01 eq=2
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=92246 ber=5.005e-01 raw_bits=245760 raw_errors=95749 raw_ber=3.896e-01 eq=0
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=47434 ber=2.573e-01 raw_bits=245760 raw_errors=22094 raw_ber=8.990e-02 eq=2
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=27171 ber=6.634e-02 raw_bits=460800 raw_errors=12342 raw_ber=2.678e-02 eq=0
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=22822 ber=5.572e-02 raw_bits=460800 raw_errors=11955 raw_ber=2.594e-02 eq=2
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=17.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=754 ber=1.841e-03 raw_bits=460800 raw_errors=5192 raw_ber=1.127e-02 eq=0
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=17.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=484 ber=1.182e-03 raw_bits=460800 raw_errors=4823 raw_ber=1.047e-02 eq=2
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=19.0 N=10 blocks=10 bler=0 bad_blocks=2 decoded_bits=409600 bit_errors=24 ber=5.859e-05 raw_bits=460800 raw_errors=1544 raw_ber=3.351e-03 eq=0
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=19.0 N=10 blocks=10 bler=0 bad_blocks=2 decoded_bits=409600 bit_errors=30 ber=7.324e-05 raw_bits=460800 raw_errors=1347 raw_ber=2.923e-03 eq=2
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=204936 ber=5.003e-01 raw_bits=460800 raw_errors=199718 raw_ber=4.334e-01 eq=0
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=203879 ber=4.978e-01 raw_bits=460800 raw_errors=67855 raw_ber=1.473e-01 eq=2
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=17.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=204399 ber=4.990e-01 raw_bits=460800 raw_errors=199448 raw_ber=4.328e-01 eq=0
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=17.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=201107 ber=4.910e-01 raw_bits=460800 raw_errors=59271 raw_ber=1.286e-01 eq=2
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=19.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=204470 ber=4.992e-01 raw_bits=460800 raw_errors=201570 raw_ber=4.374e-01 eq=0
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=19.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=198435 ber=4.845e-01 raw_bits=460800 raw_errors=58095 raw_ber=1.261e-01 eq=2
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=204404 ber=4.990e-01 raw_bits=460800 raw_errors=193073 raw_ber=4.190e-01 eq=0
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=15.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=204614 ber=4.995e-01 raw_bits=460800 raw_errors=83689 raw_ber=1.816e-01 eq=2
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=17.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=204691 ber=4.997e-01 raw_bits=460800 raw_errors=192948 raw_ber=4.187e-01 eq=0
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=17.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=203116 ber=4.959e-01 raw_bits=460800 raw_errors=78016 raw_ber=1.693e-01 eq=2
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=19.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=204612 ber=4.995e-01 raw_bits=460800 raw_errors=195885 raw_ber=4.251e-01 eq=0
+BER bw=0 wn=12 ilen=2 ck=0 EbN0=19.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=409600 bit_errors=201175 ber=4.911e-01 raw_bits=460800 raw_errors=76456 raw_ber=1.659e-01 eq=2
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=30.0 N=10 blocks=10 bler=0 bad_blocks=10 decoded_bits=184320 bit_errors=92363 ber=5.011e-01 raw_bits=245760 raw_errors=92815 raw_ber=3.777e-01 eq=2
+BER bw=0 wn=2 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=3 bad_blocks=2 decoded_bits=5376 bit_errors=16 ber=2.976e-03 raw_bits=21504 raw_errors=3788 raw_ber=1.762e-01 eq=2
+BER bw=0 wn=10 ilen=2 ck=0 EbN0=30.0 N=10 blocks=10 bler=0 bad_blocks=9 decoded_bits=184320 bit_errors=811 ber=4.400e-03 raw_bits=245760 raw_errors=6058 raw_ber=2.465e-02 eq=2
+BER bw=0 wn=2 ilen=2 ck=0 EbN0=6.0 N=10 blocks=10 bler=3 bad_blocks=1 decoded_bits=5376 bit_errors=8 ber=1.488e-03 raw_bits=21504 raw_errors=3170 raw_ber=1.474e-01 eq=2

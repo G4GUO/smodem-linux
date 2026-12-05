@@ -1,117 +1,114 @@
 # Measured performance against the HF channel models
 
-Baseline measurement taken 2026-12-05, at the point where the equaliser and the receive
-path were first exercised against simulated HF channels.  It is a starting line, not a
-passing result: on the two-path models the modem is two to four orders of magnitude short
-of the standard's 1e-5 target.
+Second pass, 2026-12-05, after the two receive-path defects below were fixed.  Raw output:
+`bench/ber-matrix-2026-12-05.txt` (five waveform families, three channels) and
+`bench/bler-sweep-2026-12-05.txt` (block error rate against Eb/N0).
 
-Raw output for every point is in `bench/ber-matrix-2026-12-05.txt`.
+**Verdict: the modem is not yet usable on a two-path HF channel.**  On the F.1487 Moderate
+model it now behaves like a modem (a waterfall with no floor), but on the Poor model it has a
+hard error floor around 1.1e-3 for QPSK and 1.9e-1 for 64QAM that does not move between 28
+and 40 dB Eb/N0.  On a flat channel it is fine.
 
-## How it was measured
+## How it is measured
 
 `sampletest` transmits one burst (preamble + one interleaver block), applies the channel and
-AWGN to the received samples, and decodes the burst; 10 trials per point, each with a fresh
-payload, noise and fading realisation.  Post-FEC BER is over the block; `raw_ber` is the
-hard-decision rate before the Viterbi decoder; `bler` counts trials that failed to decode at
-all.  Bits behind each point: 30 k (WID 5), 61 k (WID 6), 123 k (WID 8), 184 k (WID 10),
-410 k (WID 12) — so a measured zero means "below about 3e-5" for the small blocks, not 1e-5
-confidence.
+AWGN to the received samples, and decodes it.  Per point: 30 trials, each with a fresh
+payload, noise and fading realisation.
 
-| setting | value |
+- `ber` — post-Viterbi bit error rate over the decoded blocks.
+- `bad_blocks` — decoded blocks that still contain bit errors; `bler` — blocks the decoder
+  could not decode at all.  Both are counted because the ARQ layer retransmits either.
+- `raw_ber` — hard decisions before Viterbi.
+- Bits per point: 184 k (QPSK medium), 553 k (64QAM medium).  A measured zero means "below
+  about 1.6e-4"; it is not 1e-5 evidence.
+
+Settings: 3 kHz, medium interleaver, K = 7, `APPDRX_EQ=2` (block MMSE, default 8-tap CIR,
+time-varying interpolation) unless stated.
+
+## Block error rate against Eb/N0 — QPSK 3/4 (WID 6)
+
+| channel | 8 dB | 10 dB | 12 dB | 14 dB | 16 dB | 18 dB | 20 dB | 24 dB | 28 dB | 32 dB | 36 dB | 40 dB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| AWGN | 0/30 | 0/30 | — | — | — | — | — | — | — | — | — | — |
+| F.1487 Moderate | 25/30 | 12/30 | 6/30 | 2/30 | 0/30 | 0/30 | — | 0/30 | — | — | — | — |
+| F.1487 Poor | 27/30 | — | 11/30 | — | 7/30 | — | 2/30 | 5/30 | 4/30 | 4/30 | 4/30 | 4/30 |
+
+Moderate is a normal waterfall: 25 → 0 bad blocks between 8 and 16 dB.  Poor is not: it
+improves to 2/30 at 20 dB and then **stops at 4/30 no matter how much SNR is added**.  The
+four failures are a structural limit, not noise.  The same happens to the high-order modes:
+64QAM on Poor sits at 1.9e-1 BER (28-30 of 30 blocks bad) at 20, 26 and 32 dB alike.
+
+## Bit error rate by mode (EQ one-tap / EQ block)
+
+### AWGN
+
+| mode | Eb/N0 1 | 2 | 3 |
+|---|---|---|---|
+| WID 5 BPSK 3/4 | 0 / 0 (8 dB) | 0 / 0 (10 dB) | 0 / 0 (12 dB) |
+| WID 6 QPSK 3/4 | 0 / 0 (6 dB) | 0 / 0 (8 dB) | 0 / 0 (10 dB) |
+| WID 8 16QAM 3/4 | 4.9e-5 / 0 (9 dB) | 0 / 0 (11 dB) | 0 / 0 (13 dB) |
+| WID 10 64QAM 3/4 | 6.6e-4 / 7.8e-4 (11 dB) | 0 / 0 (13 dB) | 0 / 0 (15 dB) |
+| WID 12 256QAM 8/9 | 6.6e-2 / 5.6e-2 (15 dB) | 1.8e-3 / 1.2e-3 (17 dB) | 5.9e-5 / 7.3e-5 (19 dB) |
+
+### F.1487 Moderate (1 ms, 0.5 Hz) and Poor (2 ms, 1 Hz)
+
+| mode | Moderate 1 / 2 / 3 | Poor 1 / 2 / 3 |
+|---|---|---|
+| WID 5 | 4.6e-1 / 2.0e-1 (8 dB), 4.4e-1 / 1.5e-1 (10), 4.3e-1 / 1.4e-1 (12) | 4.8e-1 / 5.0e-2 (8), 4.8e-1 / 0 (10), 4.8e-1 / 0 (12) |
+| WID 6 | 5.0e-1 / 2.2e-1 (6), 5.0e-1 / 9.7e-2 (8), 5.0e-1 / 5.5e-2 (10) | 5.0e-1 / 2.2e-1 (6), 5.0e-1 / 1.2e-1 (8), 5.0e-1 / 1.0e-1 (10) |
+| WID 8 | 5.0e-1 / 3.3e-1 (9), 5.0e-1 / 2.1e-1 (11), 5.0e-1 / 1.2e-1 (13) | 5.0e-1 / 3.3e-1 (9), 5.0e-1 / 2.1e-1 (11), 5.0e-1 / 1.1e-1 (13) |
+| WID 10 | 5.0e-1 / 4.2e-1 (11), 5.0e-1 / 3.0e-1 (13), 5.0e-1 / 2.4e-1 (15) | 5.0e-1 / 4.3e-1 (11), 5.0e-1 / 3.7e-1 (13), 5.0e-1 / 2.6e-1 (15) |
+| WID 12 | 5.0e-1 / 5.0e-1 (15), 5.0e-1 / 4.9e-1 (17), 5.0e-1 / 4.8e-1 (19) | 5.0e-1 / 5.0e-1 (15), 5.0e-1 / 5.0e-1 (17), 5.0e-1 / 4.9e-1 (19) |
+
+Note that these three points per mode are all *below* the SNR the standard's Poor channel
+needs, which is why the sweep above matters more than this table.
+
+## Two defects fixed in this pass
+
+1. **Grid alignment fired on noise** (commit `f805e23`).  The alignment shifts the symbol
+   grid so a leading path is causal; its acceptance test accepted almost any offset, so on a
+   noisy channel it moved the grid by 1-3 symbols.  The block equaliser absorbed that in its
+   CIR window; the default one-tap path did not, and lost about 10 dB (raw BER 2.4e-1 →
+   1.6e-4 at 10 dB on 3 kHz BPSK 3/4).
+2. **Residual phase tracking gain.**  The decision-directed tracker (default 0.1) random-
+   walks on decision errors: on flat 256QAM it turned 1.8e-3 into 2.4e-2.  With gain 0 Flat
+   256QAM is 1.24e-3 and the Poor-channel floor halves (4.0e-3 → 1.8e-3 at 24 dB); 0.02 is
+   the default now, and it costs nothing on a flat channel.
+
+## What the components do, measured
+
+| experiment | result |
 |---|---|
-| bandwidth / interleaver / K | 3 kHz, medium (16-frame blocks), K = 7 |
-| channels | `awgn`; F.1487 mid-latitude `moderate` (1 ms, 0.5 Hz) and `poor` (2 ms, 1 Hz); D-LXV `static3b` (3 paths, 0/2/4.5 ms) |
-| equaliser | `APPDRX_EQ=0` (one tap, the default) and `APPDRX_EQ=2` (block MMSE, default 8-tap CIR) |
-| command | `APPDRX_EQ=<eq> SAMPLE_CHAN=<chan> SAMPLE_EBN0=<db> SAMPLE_TRIALS=10 SAMPLE_ILEN=2 SAMPLE_CK=0 ./obj/sampletest 0 <wn>` |
+| time-varying CIR interpolation off (`APPDRX_EQTV=0`, fixed CIR per frame) | Poor, 20-28 dB: 23-25 of 30 blocks bad, BER 7e-2 — **20x worse**. The interpolation between the probes is doing most of the work. |
+| DFE instead of the block solver (`APPDRX_EQ=1`) | fine on AWGN, **30/30 blocks bad** on Poor at 20-28 dB. Not usable on multipath. |
+| phase tracker 0 vs 0.02 vs 0.1 on Poor (24 dB) | 7 / 5 / 6 bad blocks of 30; 4.0e-3 / 1.8e-3 / 1.3e-3 BER |
+| 3-path static 4.5 ms (WID 10), CIR window 8 vs 13 vs 16 | 5.0e-1 / 7.4e-3 / 5.0e-1 — the window must match the delay spread, and too long is as bad as too short |
 
-## Results
+## Where the remaining error floor comes from
 
-Post-FEC BER; the two numbers are **EQ off / EQ block**.
+The four failing Poor realisations decode with a large but *bounded* error count, and their
+number does not fall with SNR, so the residual is a channel-tracking error, not noise.  The
+evidence points at two places, in this order:
 
-### AWGN (back to back)
-
-| mode | rate | Eb/N0 1 | 2 | 3 |
-|---|---|---|---|---|
-| WID 5 BPSK | 3/4 | 0 / 0 (8 dB) | 0 / 0 (10 dB) | 0 / 0 (12 dB) |
-| WID 6 QPSK | 3/4 | 0 / 0 (6 dB) | 0 / 0 (8 dB) | 0 / 0 (10 dB) |
-| WID 8 16QAM | 3/4 | 4.9e-5 / 0 (9 dB) | 0 / 0 (11 dB) | 0 / 0 (13 dB) |
-| WID 10 64QAM | 3/4 | 6.6e-4 / 4.9e-3 (11 dB) | 0 / 0 (13 dB) | 0 / 0 (15 dB) |
-| WID 12 256QAM | 8/9 | 6.6e-2 / 2.1e-1 (15 dB) | 1.8e-3 / 2.4e-2 (17 dB) | 5.9e-5 / 1.0e-3 (19 dB) |
-
-The modulation/coding ladder behaves as its code rates imply, with one exception: **the block
-equaliser makes 256QAM worse on a clean channel** (2.4e-2 against 1.8e-3 at 17 dB).  Turning
-the equaliser on cannot help a static flat channel, and here it harms, so something in it is
-not neutral in the flat case.
-
-### F.1487 Moderate (1 ms, 0.5 Hz)
-
-| mode | Eb/N0 1 | 2 | 3 |
-|---|---|---|---|
-| WID 5 | 4.6e-1 / 2.0e-1 (8 dB) | 4.4e-1 / 1.5e-1 (10 dB) | 4.3e-1 / 1.4e-1 (12 dB) |
-| WID 6 | 5.0e-1 / 2.3e-1 (6 dB) | 5.0e-1 / 1.0e-1 (8 dB) | 5.0e-1 / 6.0e-2 (10 dB) |
-| WID 8 | 5.0e-1 / 3.4e-1 (9 dB) | 5.0e-1 / 2.1e-1 (11 dB) | 5.0e-1 / 1.2e-1 (13 dB) |
-| WID 10 | 5.0e-1 / 4.3e-1 (11 dB) | 5.0e-1 / 3.3e-1 (13 dB) | 5.0e-1 / 2.6e-1 (15 dB) |
-| WID 12 | 5.0e-1 / 5.0e-1 (15 dB) | 5.0e-1 / 4.9e-1 (17 dB) | 5.0e-1 / 4.9e-1 (19 dB) |
-
-### F.1487 Poor (2 ms, 1 Hz)
-
-| mode | Eb/N0 1 | 2 | 3 |
-|---|---|---|---|
-| WID 5 | 4.8e-1 / 5.2e-2 (8 dB) | 4.8e-1 / 9.8e-4 (10 dB) | 4.8e-1 / 0 (12 dB) |
-| WID 6 | 5.0e-1 / 2.5e-1 (6 dB) | 5.0e-1 / 1.2e-1 (8 dB) | 5.0e-1 / 1.0e-1 (10 dB) |
-| WID 8 | 5.0e-1 / 3.4e-1 (9 dB) | 5.0e-1 / 2.1e-1 (11 dB) | 5.0e-1 / 1.2e-1 (13 dB) |
-| WID 10 | 5.0e-1 / 4.4e-1 (11 dB) | 5.0e-1 / 3.8e-1 (13 dB) | 5.0e-1 / 2.8e-1 (15 dB) |
-| WID 12 | 5.0e-1 / 5.0e-1 (15 dB) | 5.0e-1 / 5.0e-1 (17 dB) | 5.0e-1 / 5.0e-1 (19 dB) |
-
-The one-tap default is useless on any two-path channel (BER ~0.5, i.e. the decoder produces
-essentially random bits).  The block equaliser is the only path that works at all, and it is
-still at 1e-1 to 1e-3 when the standard asks for 1e-5 — at 8 to 13 dB more Eb/N0 than the
-AWGN knee.
-
-### Table D-LXV static, 3 paths (0 / 2 / 4.5 ms)
-
-| mode | CIR window | Eb/N0 | BER |
-|---|---|---|---|
-| WID 10 64QAM | default (8 taps, 3.3 ms) | 30 dB | 5.0e-1 — the 4.5 ms path is outside the window |
-| WID 10 64QAM | `APPDRX_EQL=13` | 30 dB | 3.4e-3 |
-| WID 2 BPSK | default (8 taps) | 6 dB | 3.0e-3, 3 of 10 bursts lost |
-| WID 2 BPSK | `APPDRX_EQL=13` | 6 dB | 1.5e-3, 3 of 10 bursts lost |
-
-Verified independently that the CIR estimator itself is correct here: on this noiseless
-three-path channel it recovers taps of equal amplitude (10942, 9827, 9885) at the right lags
-once the window covers 4.5 ms.  A longer window is not simply better: `APPDRX_EQL=16`
-collapses the decode (BER 0.5), so the window length has to be matched to the delay spread
-rather than maximised.
-
-## What this says
-
-1. **The receive path had a real defect that only shows under noise.**  The grid alignment
-   shifted the symbol grid by one to three symbols whenever the channel was noisy, because
-   its acceptance threshold was effectively "not the best fit".  Fixed in this session; the
-   default path went from 2.4e-1 to 1.6e-4 raw BER at 10 dB.  Every earlier "0 errors" run
-   was noiseless or high-SNR, which is why it never appeared.
-2. **The default path is not an equaliser.**  With one tap, any multipath is a total loss.
-   The equaliser has to be the default for any channel that is not flat.
-3. **The block equaliser is not yet a working HF equaliser.**  It is 20-40 dB short of the
-   requirement on the two-path models, it degrades 256QAM on a clean channel, and its
-   behaviour is not monotonic in delay spread — BPSK does *better* on the 2 ms Poor channel
-   than on the 1 ms Moderate one, which points at the CIR/timing handling of fractional
-   delays rather than at noise.
-4. **The CIR window must follow the channel.**  A fixed 8-tap window cannot carry the 4.5 ms
-   static profiles; a 16-tap window overfits a 32-symbol probe.  This needs a rule (window
-   from the delay spread, probably from the profile's expected spread or from a fit-quality
-   test), not a manual override.
+1. **Within-frame channel variation.**  A frame is 2.05 s; a 1 Hz Doppler channel has a
+   coherence time of a few hundred ms, so the CIR at the end of the frame is quite different
+   from the probe at its start.  We interpolate between this frame's probe and the next one,
+   which is the best a probe-only receiver can do — a conforming receiver has to adapt inside
+   the frame from its own decisions.  The fixed-CIR experiment above shows how much of the
+   performance already depends on that interpolation; the floor is what is left.
+2. **Path selection when the leading path fades.**  The CIR traces across trials show the
+   sync sometimes locking on the delayed path, leaving the leading path at a negative lag
+   where a causal CIR cannot see it.  The alignment is supposed to prevent that, and the
+   experiments above suggest it does not always succeed when the two paths are comparable and
+   fading.
 
 ## Next steps
 
-1. Find why the equaliser degrades a flat channel (item 3): it must be neutral there.  The
-   CIR estimate, the decision-directed pass or the LLR weighting are the candidates; the
-   `APPDRX_ERRSTAT` EVM per block eighth and `APPDRX_EQIT=0` separate them.
-2. Make the block equaliser the default for degraded channels, and size its CIR window from
-   the mode and the channel (the standard's expected spreads), with the fit residual as a
-   sanity check.
-3. Add the per-probe frequency and symbol-slip tracking the equaliser needs on a fading
-   channel; today the only frequency estimate is the one made on the preamble.
-4. Re-run this matrix with enough bits per point for 1e-5 confidence (about 1e6 bits, i.e.
-   100+ trials for the small blocks) once steps 1-3 are done, and add the remaining
-   waveforms and interleavers.
+1. Attack the floor: decision-directed CIR adaptation inside the frame (the DFE's feedback
+   path is the wrong tool; a per-block LS update on re-encoded symbols is the right one), and
+   verify the path-selection/alignment behaviour on the failing realisations specifically
+   (`SAMPLE_CHAN_SEED` pins a realisation).
+2. Per-probe frequency tracking: today the only frequency estimate is from the preamble.
+3. Make the CIR window follow the mode and the channel instead of a fixed 8 taps.
+4. Only then: the 1e-5 campaign — enough bits per point (about 1e6) for 1e-5 confidence, all
+   waveforms and both interleavers, against the standard's Table D-LXIV points.

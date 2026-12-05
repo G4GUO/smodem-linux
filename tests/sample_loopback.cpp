@@ -664,7 +664,7 @@ int main(int argc, char **argv)
 					if (wn == WN_13 && bw != BW_3) { skip++; continue; }
 					if (wn == WN_4 && (bw == BW_9 || bw == BW_18)) { skip++; continue; }
 					if (g_trials > 1) {
-						int blocks = 0, blockerr = 0;
+						int blocks = 0, blockerr = 0, badblocks = 0;
 						int dbits = 0, derr = 0, rbits = 0, rerr = 0;
 						for (int t = 0; t < g_trials; t++) {
 							g_nseed = 0x9e3779b9u ^ (uint32_t)(t * 2654435761u)
@@ -672,16 +672,23 @@ int main(int argc, char **argv)
 							        ^ ((uint32_t)ilen << 8) ^ (uint32_t)ck;
 							run(bw, wn, ilen, ck, false);
 							blocks++;
-							if (g_last_decoded) { dbits += ii.n_in_bits; derr += g_last_err; }
-							else blockerr++;
+							if (g_last_decoded) {
+								dbits += ii.n_in_bits;
+								derr += g_last_err;
+								if (g_last_err > 0) badblocks++;
+							} else blockerr++;
 							rbits += g_raw_bits;
 							rerr += g_raw_err;
 						}
+						// bler counts bursts the decoder could not decode at all;
+						// bad_blocks counts decoded bursts that still contain bit errors.
+						// The ARQ layer cares about both, and the second one is what
+						// dominates at the fade margin.
 						printf("BER bw=%d wn=%d ilen=%d ck=%d EbN0=%.1f N=%d "
-						       "blocks=%d bler=%d decoded_bits=%d bit_errors=%d ber=%.3e "
-						       "raw_bits=%d raw_errors=%d raw_ber=%.3e\n",
+						       "blocks=%d bler=%d bad_blocks=%d decoded_bits=%d "
+						       "bit_errors=%d ber=%.3e raw_bits=%d raw_errors=%d raw_ber=%.3e\n",
 						       bw, wn, ilen, ck, g_ebn0_db, g_trials, blocks, blockerr,
-						       dbits, derr, dbits ? (double)derr / dbits : 0.0,
+						       badblocks, dbits, derr, dbits ? (double)derr / dbits : 0.0,
 						       rbits, rerr, rbits ? (double)rerr / rbits : 0.0);
 					} else {
 						if (verbose) printf("run bw=%d wn=%d ilen=%d ck=%d\n", bw, wn, ilen, ck);
