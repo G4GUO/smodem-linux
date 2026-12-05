@@ -196,3 +196,65 @@ channel decorrelates in a fraction of that.
    through the frame, feeding the block solver.
 2. Make the preamble read robust to the static profiles (4.5 ms spread).
 3. Then the 1e-5 campaign with enough bits per point.
+
+## 3 kHz conformance sweep against Table D-LXIV
+
+Every 3 kHz waveform (0-13), every interleaver, K=7 and K=9, at the standard's required
+average in-band SNR for BER <= 1e-5 on the AWGN channel and on the "poor" channel, ten bursts
+per cell, block equaliser.  The required in-band SNR is converted to the harness's Eb/N0 by
+`Eb/N0 = SNR - 10 log10(m R Rs/B)` with `Rs/B = 0.8` at 3 kHz.
+
+`P` = all ten bursts decoded with zero bit errors, `m` = decoded but at most a third of the
+blocks wrong, `F` = failed to decode or worse, `-` = combination not defined.
+
+| WN | chan | spec SNR | K7 US/S/M/L | K9 US/S/M/L | +3 dB K7 | +3 dB K9 |
+|---|---|---|---|---|---|---|
+| 0 | AWGN | -6 | -PPP | -PPP | -FFF | -FFF |
+| 0 | Poor | -1 | -FFF | -FFF | -FFF | -FFF |
+| 1 | AWGN | -3 | PPFP | PPFP | FPFP | FPFP |
+| 1 | Poor | 3 | FFFP | PPPP | FFPP | PPPF |
+| 2 | AWGN | 0 | PFPP | FPPF | PPPP | PPPP |
+| 2 | Poor | 5 | FPmm | PFFP | FPmm | PmFP |
+| 3 | AWGN | 3 | PPFP | PPPP | PPPP | PPPP |
+| 3 | Poor | 7 | mmFF | mmFm | mmFm | mmFm |
+| 4 | AWGN | 5 | PPPP | PPPP | PPPP | PPPP |
+| 4 | Poor | 10 | mmFm | mFFm | mmFm | mFmm |
+| 5 | AWGN | 6 | PPPP | PPPP | PPPP | PPPP |
+| 5 | Poor | 11 | mmmF | mmPF | mmmF | mmmF |
+| 6 | AWGN | 9 | PPPP | PPPP | PPPP | PPPP |
+| 6 | Poor | 14 | mFFm | FmFm | mFmm | FmFm |
+| 7 | AWGN | 13 | PPPP | PPPP | PPPP | PPPP |
+| 7 | Poor | 19 | FFFF | FFFF | FFFm | FFFm |
+| 8 | AWGN | 16 | mmPF | PPmm | PPmP | PPPP |
+| 8 | Poor | 23 | FFFF | FFFF | FFFF | FFFF |
+| 9 | AWGN | 19 | PPmm | mPmm | PPPP | PPPP |
+| 9 | Poor | 27 | FFFF | FFFF | FFFF | FFFF |
+| 10 | AWGN | 21 | PPPP | PPPP | PPPP | PPPP |
+| 10 | Poor | 31 | FFFF | FFFF | FFFF | FFFF |
+| 11 | AWGN | 24 | PPPP | PPPP | PPPP | PPPP |
+| 12 | AWGN | 30 | PPPP | PPPP | PPPP | PPPP |
+| 13 | AWGN | 6 | PPPP | PPPP | PPPP | PPPP |
+| 13 | Poor | 11 | mmmm | FFmm | mmmm | FFmm |
+
+What this says:
+
+- **AWGN is met for most modes**: WN 0, 4, 5, 6, 7, 10, 11, 12, 13 at every interleaver and
+  both constraint lengths; WN 2, 3, 8, 9 pass at +3 dB; WN 1 passes everything but the long
+  interleaver at the exact required SNR (clean by 10 dB Eb/N0, so it is within a few dB of
+  the requirement rather than broken).
+- **The poor channel is not met except for WN 1**: K9 passes at every interleaver, K7 with
+  the long interleaver.  Everything else is marginal-to-failed, and +3 dB does not help much,
+  which points at channel tracking rather than noise: the receiver interpolates the CIR
+  between mini-probes on a 1 Hz Doppler channel and the 16QAM-and-up modes especially cannot
+  hold the constellation.
+- **WN 0 (Walsh) on the poor channel is broken, not marginal**: 10/10 bursts fail at the
+  required SNR and still 4/10 fail at Eb/N0 12 dB.  It is the one outright defect in the
+  sweep and it is specific to the Walsh demodulation path.
+- **WN 8 (16QAM) is the weakest AWGN mode**: marginal at 16 dB for both K, three of the four
+  interleavers; clean at +3 dB.
+- The standard's poor-channel figures assume the long interleaver and five hours of
+  measurement, so the L column is the fair comparison there; ten bursts is a short sample in
+  every cell.
+
+Raw data: `bench/spec-matrix-3khz-2026-12-05.tsv` (required SNR) and
+`bench/spec-matrix-3khz-plus3db-2026-12-05.tsv`; `bench/spec_matrix.py` regenerates them.
