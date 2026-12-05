@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include <stdint.h>
 
+// Unpack bytes into a one-bit-per-element array, most significant bit first.
 int octet_to_bit( uint8_t *in, uint8_t *out, int len){
   int p = 0;
   for( int i = 0; i < len; i++){
@@ -15,6 +16,8 @@ int octet_to_bit( uint8_t *in, uint8_t *out, int len){
   }
   return len*8;
 }
+
+// Pack a one-bit-per-element array into bytes, most significant bit first.
 int bit_to_octet( uint8_t *in, uint8_t *out, int len){
   int p = 0;
   for( int i = 0; i < len; i+=8){

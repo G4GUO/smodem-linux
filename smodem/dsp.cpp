@@ -3,6 +3,7 @@
 #include <math.h>
 #include "mdefs.h"
 
+// Scale a filter's taps so that its DC gain is the requested value.
 void set_filter_gain(FLT *filter, FLT gain, int ntaps) {
 	FLT sum = 0;
 	for (int i = 0; i < ntaps; i++) {
@@ -14,6 +15,7 @@ void set_filter_gain(FLT *filter, FLT gain, int ntaps) {
 	}
 }
 
+// Apply a Hamming window to a filter's taps.
 void window_filter(FLT *filter, int N) {
 	// Build the window
 	for (int i = -N / 2, j = 0; i <= N / 2; i++, j++)
@@ -22,6 +24,7 @@ void window_filter(FLT *filter, int N) {
 	}
 }
 
+// Modified Bessel function of the first kind, for the Kaiser window.
 static double bessel_i0(double x)
 {
 	double s = 1.0, t = 1.0;
@@ -33,6 +36,7 @@ static double bessel_i0(double x)
 	return s;
 }
 
+// Apply a Kaiser window with the given beta.
 void kaiser_window(FLT *filter, int N, double beta)
 {
 	if (N < 2) return;
@@ -44,6 +48,7 @@ void kaiser_window(FLT *filter, int N, double beta)
 	}
 }
 
+// Drop the zero taps of a halfband filter (legacy compact representation).
 void compact_hbf(FLT *in, FLT *out, int len) {
 	int j = 0;
 	for (int i = 0; i < len / 2; i += 2) {
@@ -52,6 +57,7 @@ void compact_hbf(FLT *in, FLT *out, int len) {
 	out[j] = in[len / 2];
 }
 
+// Design a root-raised-cosine filter for the given roll-off, length and samples per symbol.
 void build_rrc_filter(FLT *filter, FLT rolloff, int ntaps, int samples_per_symbol) {
 	double a, b, c, d;
 	double B = rolloff + 0.0001;// Rolloff factor .0001 stops infinite filter coefficient with 0.25 rolloff
@@ -74,6 +80,7 @@ void build_rrc_filter(FLT *filter, FLT rolloff, int ntaps, int samples_per_symbo
 	}
 }
 
+// Design a low-pass filter for the given bandwidth and length.
 void build_lpf_filter(FLT *filter, FLT bw, int ntaps) {
 	double a;
 	double B = bw;// filter bandwidth

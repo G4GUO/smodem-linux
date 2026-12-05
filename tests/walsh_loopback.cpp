@@ -7,11 +7,18 @@
 #include "tables.h"
 
 static std::vector<fcmplx> g_syms;
+
+// Transmitter symbol hook: collect one transmitted chip for the comparison.
 static void capture(fcmplx s){g_syms.push_back(s);}
 static uint32_t rng=0x2468ace0u;
+
+// Deterministic pseudo-random number: the seed is fixed so a failure reproduces.
 static uint32_t rnd(){rng=rng*1664525u+1013904223u;return rng;}
+
+// Nearest 8PSK point to a received symbol.
 static int nearest8(const fcmplx &s){int b=0;float bd=1e30f;for(int i=0;i<8;i++){float dr=s.re-symbol_map_8psk[i].re,di=s.im-symbol_map_8psk[i].im;float d=dr*dr+di*di;if(d<bd){bd=d;b=i;}}return b;}
 
+// Whether the standard defines this waveform-0 (bandwidth, interleaver, coding) combination.
 static bool valid(int bw,int ilen,int ck){
   if(bw<0||bw>=12||ilen<0||ilen>=4)return false;
   const Iinfo &ii=iinfo[bw][WN_0][ilen];
@@ -20,6 +27,7 @@ static bool valid(int bw,int ilen,int ck){
   return true;
 }
 
+// Run one waveform-0 profile through the Walsh loopback and report its errors.
 static bool run(int bw,int ilen,int ck,bool verbose){
   MConfig cfg{}; cfg.bw=(Bw)bw; cfg.wn=WN_0; cfg.ilen=(Ilen)ilen; cfg.ck=(Ck)ck; cfg.n=0; cfg.m=1;
   tx_conv_init(); tx_scrambler_init(); tx_init();
@@ -73,6 +81,7 @@ static bool run(int bw,int ilen,int ck,bool verbose){
   return true;
 }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(int argc,char**argv){
   setbuf(stdout,NULL);
   int pass=0,fail=0,skip=0;

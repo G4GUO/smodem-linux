@@ -20,18 +20,22 @@ extern uint16_t scram_tab[SCRAM_SEQ_N];
 
 static std::vector<fcmplx> g_syms;
 
+// Demodulator symbol hook: collect one decoded symbol for the comparison.
 static void capture(fcmplx s)
 {
 	g_syms.push_back(s);
 }
 
 static uint32_t g_rng = 0x12345678u;
+
+// Deterministic pseudo-random number: the seed is fixed so a failure reproduces.
 static uint32_t rnd(void)
 {
 	g_rng = g_rng * 1664525u + 1013904223u;
 	return g_rng;
 }
 
+// Whether the standard defines this (bandwidth, waveform, interleaver, coding) combination.
 static bool valid_mode(int bw, int wn, int ilen, int ck)
 {
 	if (bw < 0 || bw >= 12 || wn < 0 || wn >= 14 || ilen < 0 || ilen >= 4)
@@ -45,6 +49,7 @@ static bool valid_mode(int bw, int wn, int ilen, int ck)
 	return true;
 }
 
+// Nearest constellation point to a received symbol.
 static int nearest(const fcmplx &s, const fcmplx *map, int n)
 {
 	int best = 0;
@@ -138,6 +143,7 @@ static PreambleResult read_preamble(int bw, int tlc_blocks, int repeats, bool ni
 	return r;
 }
 
+// Inverse of a symbol transcoding table (symbol value to bit pattern).
 static int inv_trans(const uint8_t *tab, int n, int val)
 {
 	for (int i = 0; i < n; i++)
@@ -229,6 +235,7 @@ static bool demod_block(const MConfig &cfg, int first, std::vector<uint8_t> &bit
 	return (int)bits.size() == n;
 }
 
+// Run one profile through the loopback and report its bit errors.
 static bool run_mode(int bw, int wn, int ilen, int ck, bool verbose)
 {
 	MConfig cfg{};
@@ -304,6 +311,7 @@ static bool run_mode(int bw, int wn, int ilen, int ck, bool verbose)
 	return true;
 }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(int argc, char **argv)
 {
 	setbuf(stdout, NULL);

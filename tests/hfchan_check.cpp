@@ -3,6 +3,8 @@
 #include <vector>
 #include <math.h>
 #include "hfchan.h"
+
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main()
 {
 	HfChan c;

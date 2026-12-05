@@ -6,8 +6,10 @@
 #include "tables.h"
 #include "block/block_modem.h"
 
+// One-letter name for an interleaver setting, for the report.
 static const char *il(Ilen i) { return i == I_S ? "S" : i == I_M ? "M" : "L"; }
 
+// Run one mode and print its row of the block-size table.
 static void row(int bw_khz, int wn, Ilen ilen)
 {
 	MConfig cfg{};
@@ -26,6 +28,7 @@ static void row(int bw_khz, int wn, Ilen ilen)
 	       m.block_bits(), m.block_bytes(), period);
 }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(void)
 {
 	printf("| kHz | WID | ilen | bits/block | bytes/block | seconds/block |\n");

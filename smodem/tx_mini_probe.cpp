@@ -8,17 +8,23 @@ static int     m_len;
 static fcmplx m_probe[576];
 static fcmplx m_aprobe[576];
 
+// Transmit the ordinary frame mini-probe.
 void tx_mini_probe(void) {
 	for (int i = 0; i < m_len; i++) {
 		tx_symbol(m_probe[i] );
 	}
 }
+
+// Transmit the rotated boundary mini-probe, which precedes the last frame of a long
+// interleaver block.
 void tx_boundry_mini_probe(void) {
 	for (int i = 0; i < m_len; i++) {
 		tx_symbol(m_aprobe[i]);
 	}
 }
 
+// Build the mini-probe and rotated boundary-probe symbol sequences for a mode from the
+// standard's tables; returns the probe length in symbols.
 int create_mini_probe(MConfig conf, fcmplx *probe, fcmplx *aprobe) {
 	// find the length of the mini probes
 	int len = ksym[conf.bw][conf.wn];
@@ -93,6 +99,8 @@ int create_mini_probe(MConfig conf, fcmplx *probe, fcmplx *aprobe) {
 	}
 	return len;
 }
+
+// Load the probe sequences for a configuration.
 void tx_mini_probe_config(MConfig conf) {
 	m_len = create_mini_probe(conf, m_probe, m_aprobe);
 }

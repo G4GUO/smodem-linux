@@ -26,6 +26,8 @@ static int m_sacount;
 // Length of initial walsh symbol
 static int m_wlen;
 
+// Estimate a frame's complex gain from its mini-probe: the normalised correlation of the
+// received probe with the known one.
 fcmplx eval_frame(fcmplx *probe) {
 	fcmplx s;
 	s.re = cmultRealConj(m_frame[0], probe[0]);
@@ -39,6 +41,9 @@ fcmplx eval_frame(fcmplx *probe) {
 	s.im = s.im / mag;
 	return s;
 }
+
+// Apply that gain to every symbol of the frame (the legacy coarse phase and magnitude
+// correction).
 void adjust_frame(fcmplx *in, fcmplx s) {
 	fcmplx x;
 	for (int i = 0; i < m_flen; i++) {
@@ -47,6 +52,9 @@ void adjust_frame(fcmplx *in, fcmplx s) {
 		in[i] = x;
 	}
 }
+
+// End of a frame: advance the frame counter, pick the normal or rotated boundary probe, and
+// correct the frame's phase and magnitude.
 void rx_process_frame(void) {
 	// Increment frame count
 	m_frcount = (m_frcount + 1) % m_nframes;
@@ -78,6 +86,9 @@ void rx_frame_preamble(fcmplx *in, int len) {
 	m_sacount = len*2;
 	m_wlen    = len;
 }
+
+// Accept one two-samples-per-symbol input and emit one symbol; when a whole frame is in the
+// buffer, process it.
 void rx_frame_sample(fcmplx s) {
 	static fcmplx old;
 	// Average the 2 samples to generate 1 symbol
@@ -96,6 +107,8 @@ void rx_frame_sample(fcmplx s) {
 		rx_process_frame();
 	}
 }
+
+// Load the probe tables, frame length and frame count for a profile.
 void rx_frame_config(MConfig cfg) {
 	m_plen    = create_mini_probe(cfg, m_probe, m_aprobe);
 	m_flen    = usym[cfg.bw][cfg.wn];

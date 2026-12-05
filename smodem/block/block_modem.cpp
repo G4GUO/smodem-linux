@@ -16,22 +16,29 @@
 static const BlockModem::WriteFn *g_write = 0;
 static std::vector<fcmplx> *g_collect = 0;
 
+// Bridge from the transmitter's sample hook to the configured write callback, so the same
+// transmit path serves the radio and an in-process loopback.
 static void tx_capture_hook(const scmplx *s, int n)
 {
 	if (g_write && *g_write) (*g_write)(s, n);
 }
 
+// Receive-front-end hook that appends demodulator-rate samples to the buffer being filled;
+// this is how the service turns the raw stream into the window it decodes.
 static void collect_hook(fcmplx s)
 {
 	if (g_collect) g_collect->push_back(s);
 }
 
+// Install the sample source and sink.  Without them the service talks to the radio.
 void BlockModem::set_io(ReadFn read, WriteFn write)
 {
 	m_read = std::move(read);
 	m_write = std::move(write);
 }
 
+// Validate a profile, load the front end and demodulator for its bandwidth, size the buffers
+// for the longest block that bandwidth can carry, and reset the stream state.
 bool BlockModem::configure(const BlockProfile &p)
 {
 	MConfig cfg{};
@@ -106,12 +113,15 @@ bool BlockModem::configure(const BlockProfile &p)
 	return true;
 }
 
+// Run a thread that drains the sample source into the ring, so a slow decode cannot starve
+// the radio's socket.
 void BlockModem::start_reader()
 {
 	if (m_reader_run.exchange(true)) return;
 	m_reader = std::thread(&BlockModem::reader_loop, this);
 }
 
+// Stop and join the reader thread.
 void BlockModem::stop_reader()
 {
 	if (!m_reader_run.exchange(false)) return;
@@ -119,6 +129,8 @@ void BlockModem::stop_reader()
 	if (m_reader.joinable()) m_reader.join();
 }
 
+// Reader thread body: move samples from the source into the bounded ring, dropping the
+// oldest and counting drops when the decoder falls behind.
 void BlockModem::reader_loop()
 {
 	std::vector<scmplx> tmp(R_SAMPLES);
@@ -175,6 +187,8 @@ int BlockModem::read_samples(int want)
 	return n;
 }
 
+// Pack one decoded block's bits (MSB first within each byte) into the bytes delivered to the
+// caller.
 static void pack_bits(const std::vector<unsigned char> &bits, std::vector<uint8_t> &out)
 {
 	out.assign((bits.size() + 7) / 8, 0);
@@ -185,6 +199,9 @@ static void pack_bits(const std::vector<unsigned char> &bits, std::vector<uint8_
 // One decoded block's bits.  A preamble may be followed by several blocks, so the
 // demodulator calls this once per block and the service queues them.
 static std::vector<std::vector<uint8_t>> g_blocks;
+
+// Demodulator output hook: one entry per decoded interleaver block, collected for the
+// receive_block() call that is running.
 static void block_hook(const uint8_t *b, int n)
 {
 	std::vector<unsigned char> bits(b, b + n);
@@ -193,6 +210,7 @@ static void block_hook(const uint8_t *b, int n)
 	g_blocks.push_back(std::move(bytes));
 }
 
+// Send one whole block, zero-padded, as a burst.  end_of_burst unkeys afterwards.
 bool BlockModem::transmit_block(const std::vector<uint8_t> &block, bool end_of_burst)
 {
 	if (!m_configured) return false;
@@ -216,6 +234,8 @@ bool BlockModem::transmit_block(const std::vector<uint8_t> &block, bool end_of_b
 	return ok;
 }
 
+// Send one preamble followed by every block of `data` as a single burst: the continuous
+// multi-block form the streaming service uses.
 bool BlockModem::transmit_blocks(const std::vector<uint8_t> &data, bool end_of_burst)
 {
 	if (!m_configured) return false;
@@ -253,6 +273,9 @@ bool BlockModem::transmit_blocks(const std::vector<uint8_t> &data, bool end_of_b
 	return true;
 }
 
+// Deliver one decoded block, or nothing on timeout.  Keeps a window of at most one detected
+// block; tries the continuation of the burst in progress before searching for a new preamble,
+// and pads with silence only when the source has really ended.
 std::optional<RxBlock> BlockModem::receive_block(std::chrono::milliseconds timeout)
 {
 	if (!m_configured) return std::nullopt;

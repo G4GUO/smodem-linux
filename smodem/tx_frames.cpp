@@ -14,6 +14,7 @@ int m_interleave;
 int m_frame_boundry_count;
 int m_frame_boundry;
 
+// Map one interleaved group to a 32-chip Walsh symbol and transmit it (waveform 0).
 void map_walsh_lo(void) {
 	uint8_t sym = 0;
 	uint8_t d   = 0;
@@ -38,6 +39,8 @@ void map_walsh_lo(void) {
 		}
 	}
 }
+
+// Map one interleaved group to a 64-chip Walsh symbol and transmit it (waveform 0).
 void map_walsh_hi(void) {
 	uint8_t sym = 0;
 	uint8_t d   = 0;
@@ -61,44 +64,61 @@ void map_walsh_hi(void) {
 		}
 	}
 }
+
+// Map one interleaved bit to a BPSK symbol, scrambled, and transmit it.
 void map_bpsk(void) {
 	uint8_t sym = tx_interleave_fetch();
 	sym = trans_bpsk[sym];
 	sym = tx_scramble_psk(sym);
 	tx_symbol(symbol_map_8psk[sym]);
 }
+
+// Map one interleaved di-bit to a QPSK symbol, scrambled, and transmit it.
 void map_qpsk(void) {
 	uint8_t sym = tx_interleave_fetch();
 	sym = trans_qpsk[sym];
 	sym = tx_scramble_psk(sym);
 	tx_symbol(symbol_map_8psk[sym]);
 }
+
+// Map one interleaved di-bit to an 8PSK symbol, scrambled, and transmit it.
 void map_8psk(void) {
 	uint8_t sym = tx_interleave_fetch();
 	sym = trans_8psk[sym];
 	sym = tx_scramble_psk(sym);
 	tx_symbol(symbol_map_8psk[sym]);
 }
+
+// Map one interleaved group to a 16QAM symbol, scrambled, and transmit it.
 void map_16qam(void) {
 	uint8_t sym = tx_interleave_fetch();
 	sym = tx_scramble_16qam(sym);
 	tx_symbol(symbol_map_16qam[sym]);
 }
+
+// Map one interleaved group to a 32QAM symbol, scrambled, and transmit it.
 void map_32qam(void) {
 	uint8_t sym = tx_interleave_fetch();
 	sym = tx_scramble_32qam(sym);
 	tx_symbol(symbol_map_32qam[sym]);
 }
+
+// Map one interleaved group to a 64QAM symbol, scrambled, and transmit it.
 void map_64qam(void) {
 	uint8_t sym = tx_interleave_fetch();
 	sym = tx_scramble_64qam(sym);
 	tx_symbol(symbol_map_64qam[sym]);
 }
+
+// Map one interleaved group to a 256QAM symbol, scrambled, and transmit it.
 void map_256qam(void) {
 	uint8_t sym = tx_interleave_fetch();
 	sym = tx_scramble_256qam(sym);
 	tx_symbol(symbol_map_256qam[sym]);
 }
+
+// Transmit one interleaver block as frames of a mini-probe followed by data symbols,
+// resetting the data scrambler at every frame.
 void tx_non_walsh_frames(void) {
 
 	for (int i = 0; i < m_frames_per_block; i++) {
@@ -121,6 +141,8 @@ void tx_non_walsh_frames(void) {
 			m_frame_boundry_count = (m_frame_boundry_count+1)%m_frame_boundry;
 	}
 }
+
+// Transmit waveform 0's Walsh symbols until the interleaver block is exhausted.
 void tx_walsh_frames(void) {
 
 	tx_scrambler_reset();
@@ -133,6 +155,9 @@ void tx_walsh_frames(void) {
 void tx_frames_reset_boundry(void) {
 	m_frame_boundry_count = 0;
 }
+
+// Load the mode's frame geometry, mapper and boundary-probe rule, and prepare the frame
+// transmitter.
 void tx_frames_config(MConfig cfg) {
 	m_u_per_frame      = usym[cfg.bw][cfg.wn];
 	m_k_per_frame      = ksym[cfg.bw][cfg.wn];
@@ -177,6 +202,8 @@ void tx_frames_config(MConfig cfg) {
 			break;
     }
 }
+
+// Transmit the block currently held in the interleaver.
 void tx_frames(void) {
 	send_frames();
 }

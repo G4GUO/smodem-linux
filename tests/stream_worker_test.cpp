@@ -21,6 +21,7 @@
 static std::deque<scmplx> g_q;
 static std::mutex g_qmu;
 
+// Loopback source: hand up to n samples to the modem, without blocking.
 static int queue_read(scmplx *out, int n)
 {
 	std::lock_guard<std::mutex> lk(g_qmu);
@@ -32,22 +33,27 @@ static int queue_read(scmplx *out, int n)
 	return got;
 }
 
+// Loopback sink: append the transmitter's samples for the receiver to read.
 static void queue_write(const scmplx *s, int n)
 {
 	std::lock_guard<std::mutex> lk(g_qmu);
 	g_q.insert(g_q.end(), s, s + n);
 }
 
+// Append a big-endian 32-bit field to a byte buffer.
 static void put_u32(std::vector<uint8_t> &b, uint32_t v)
 {
 	b[0] = (uint8_t)(v >> 24); b[1] = (uint8_t)(v >> 16);
 	b[2] = (uint8_t)(v >> 8);  b[3] = (uint8_t)v;
 }
+
+// Read a big-endian 32-bit field from a byte buffer.
 static uint32_t get_u32(const std::vector<uint8_t> &b)
 {
 	return ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3];
 }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(int argc, char **argv)
 {
 	setbuf(stdout, NULL);

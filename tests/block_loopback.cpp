@@ -15,12 +15,18 @@
 #include "tables.h"
 
 static std::vector<scmplx> g_tx;
+
+// Transmitter sample hook: collect the burst's samples for the loopback.
 static void txhook(const scmplx *s, int n) { g_tx.insert(g_tx.end(), s, s + n); }
 
 static std::vector<fcmplx> g_rx;
+
+// Receive front-end hook: collect the demodulator-rate symbol stream.
 static void rxhook(fcmplx s) { g_rx.push_back(s); }
 
 static std::vector<unsigned char> g_bits;
+
+// Decoder output hook: collect the decoded bits.
 static void bithook(const uint8_t *b, int n) { g_bits.insert(g_bits.end(), b, b + n); }
 
 // Run the captured sample stream through the receive front end, exactly as the loopback
@@ -76,6 +82,7 @@ static int decode(const fcmplx *p, int n, MConfig &parsed, std::vector<unsigned 
 	return ok ? (int)bits.size() : -1;
 }
 
+// Bit differences between a payload and decoded bits, for the first nbits bits.
 static int bit_errors(const std::vector<unsigned char> &payload,
                       const std::vector<unsigned char> &bits, int nbits)
 {
@@ -89,6 +96,7 @@ static int bit_errors(const std::vector<unsigned char> &payload,
 	return err;
 }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(int argc, char **argv)
 {
 	setbuf(stdout, NULL);

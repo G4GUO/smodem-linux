@@ -11,15 +11,21 @@ int m_fetch_ptr;
 int m_depth;
 int m_inc;
 
+// Load the mode's interleaver stride and block depth for the deinterleaver.
 void deinterleave_config(MConfig cfg) {
 	m_inc = istab[cfg.bw][cfg.wn][cfg.ilen];
 	m_depth = iinfo[cfg.bw][cfg.wn][cfg.ilen].n_bits;
 
 }
+
+// Clear the array pointers for a new block.
 void deinterleave_reset(void) {
 	m_load_ptr  = 0;
 	m_fetch_ptr = 0;
 }
+
+// Append one LLR to the deinterleaver array; a full array triggers depuncturing and
+// decoding, which is how a whole interleaver block is decoded as a unit.
 void deinterleave_load(FLT llr) {
 	m_array[m_load_ptr++] = llr;
 	if (m_load_ptr == m_depth) {
@@ -31,6 +37,8 @@ void deinterleave_load(FLT llr) {
 		depuncture();
 	}
 }
+
+// Read the next n LLRs in deinterleaved order, advancing by the interleaver stride.
 void deinterleave_fetch(FLT *out, int n) {
 	for (int i = 0; i < n; i++) {
 		out[i] = m_array[m_fetch_ptr];

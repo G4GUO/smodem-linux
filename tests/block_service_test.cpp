@@ -15,6 +15,7 @@
 
 static std::deque<scmplx> g_queue;
 
+// Loopback source: hand up to n samples to the modem, without blocking.
 static int queue_read(scmplx *out, int n)
 {
 	int got = 0;
@@ -25,11 +26,13 @@ static int queue_read(scmplx *out, int n)
 	return got;
 }
 
+// Loopback sink: append the transmitter's samples for the receiver to read.
 static void queue_write(const scmplx *s, int n)
 {
 	g_queue.insert(g_queue.end(), s, s + n);
 }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(void)
 {
 	setbuf(stdout, NULL);

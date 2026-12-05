@@ -5,6 +5,8 @@
 #include "tables.h"
 #include "rrc.h"
 
+// Encode the waveform, interleaver and constraint length into the WID section's five di-bits,
+// including the three parity bits.
 void fmt_wave_id(uint8_t *w) {
 	int d[10];
 
@@ -49,12 +51,16 @@ void fmt_down_count(int count, uint8_t *c) {
 	c[1] = (b[3] << 1) | b[2];
 	c[0] = (b[1] << 1) | b[0];
 }
+
+// Complex multiply: the PN scrambling applied to one section symbol.
 fcmplx scramble(fcmplx a, fcmplx b) {
 	fcmplx s;
 	s.re = cmultReal(a, b);
 	s.im = cmultImag(a, b);
 	return s;
 }
+
+// Transmit the TLC section: n blocks, each the complex conjugate of the Fixed section.
 void tx_tlc_section(int sz, int n) {
 	fcmplx s;
 	// D.5.2.1.2: N blocks, each the complex conjugate of the Fixed section.
@@ -68,6 +74,8 @@ void tx_tlc_section(int sz, int n) {
 		}
 	}
 }
+
+// Transmit the one-symbol Fixed form, used when the super-frame is not repeated (M = 1).
 void tx_single_sync_section(int sz) {
 	int sc = 0; // Scramble count
 	fcmplx s;
@@ -79,6 +87,8 @@ void tx_single_sync_section(int sz) {
 		sc++;
 	}
 }
+
+// Transmit the nine-symbol Fixed form, used when the super-frame is repeated (M > 1).
 void tx_multi_sync_section(int sz) {
 	fcmplx s;
 	// Send Sync section.  D.5.2.1.1 aligns the expanded Walsh sequence with the
@@ -95,6 +105,8 @@ void tx_multi_sync_section(int sz) {
 		}
 	}
 }
+
+// Transmit the Count section for the given number of remaining super-frames.
 void tx_down_count_section(int sz, int cnt) {
 	int sc = 0; // Scramble count
 	fcmplx s;
@@ -112,6 +124,8 @@ void tx_down_count_section(int sz, int cnt) {
 		}
 	}
 }
+
+// Transmit the WID section.
 void tx_waveform_id_section(int sz) {
 	int sc = 0; // Scramble count
 	fcmplx s;

@@ -19,6 +19,7 @@
 #include "radio.h"
 #include "block/modem.h"
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(int argc, char **argv)
 {
 	setbuf(stdout, NULL);

@@ -22,33 +22,42 @@ inline dcmplx cneg(dcmplx a) {
 	return a;
 }
 
+// Conjugate a double-precision complex value.
 inline dcmplx cconj(dcmplx a) {
 	a.im = -a.im;
 	return a;
 }
 
+// Add two double-precision complex values.
 inline dcmplx cadd(dcmplx a, dcmplx b) {
 	dcmplx t;
 	t.re = a.re + b.re;
 	t.im = a.im + b.im;
 	return t;
 }
+
+// Multiply two double-precision complex values (and, in the other overload, by a real).
 inline dcmplx cmul(dcmplx a, dcmplx b) {
 	dcmplx t;
 	t.re = a.re*b.re - a.im*b.im;
 	t.im = a.re*b.im + b.re*a.im;
 	return t;
 }
+
+// Squared magnitude of a double-precision complex value.
 inline double csqd(dcmplx a) {
 	double b;
 	b = a.re*a.re + a.im*a.im;
 	return b;
 }
+// Multiply a double-precision complex value by a real scalar.
 inline dcmplx cmul(dcmplx a, double b) {
 	a.re = a.re*b;
 	a.im = a.im*b;
 	return a;
 }
+
+// Divide a double-precision complex value by another (or by a real).
 inline dcmplx cdiv(dcmplx a, dcmplx b) {
 	dcmplx t = cmul(a, cconj(b));
 	b.re = b.re*b.re + b.im*b.im;
@@ -56,12 +65,15 @@ inline dcmplx cdiv(dcmplx a, dcmplx b) {
 	t.im = t.im / b.re;
 	return t;
 }
+// Divide a double-precision complex value by a real scalar.
 inline dcmplx cdiv(dcmplx a, double b) {
 	a.re = a.re / b;
 	a.im = a.im / b;
 	return a;
 }
 
+// Levinson-Durbin recursion for a complex normal-equation set: predictor coefficients and
+// reflection coefficients, used by the legacy equaliser's design step.
 void complex_durbin(dcmplx *r, dcmplx *a, dcmplx *k, int n)
 {
 	int    i, j;
@@ -90,6 +102,7 @@ void complex_durbin(dcmplx *r, dcmplx *a, dcmplx *k, int n)
 	}
 }
 
+// Legacy per-frame equaliser hook: empty in this port.
 void rx_equal_new_frame(fcmplx *probe, fcmplx *symbols) {
 
 }
@@ -104,6 +117,9 @@ void rx_equal_config(MConfig cfg) {
 	m_fft.size(m_fft_size);
 	m_body_length  = usym[cfg.bw][cfg.wn];
 }
+
+// Legacy per-frame equalisation: empty in this port.  The equaliser that ships is the block
+// MMSE solver in appd_rx.cpp.
 void rx_equal_frame(fcmplx *frame) {
 
 }

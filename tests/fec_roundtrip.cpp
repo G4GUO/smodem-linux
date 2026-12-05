@@ -16,12 +16,15 @@
 
 static std::vector<uint8_t> g_out;
 
+// Decoder output hook: append the decoded bits to the test's buffer.
 static void collect(const uint8_t *b, int len)
 {
 	g_out.assign(b, b + len);
 }
 
 static uint32_t rng_state = 0x12345678u;
+
+// Deterministic pseudo-random number: the seed is fixed so a failure reproduces.
 static uint32_t rnd(void)
 {
 	rng_state = rng_state * 1664525u + 1013904223u;
@@ -30,6 +33,7 @@ static uint32_t rnd(void)
 
 struct Result { int pass, fail, skip; };
 
+// Whether the standard defines this (bandwidth, waveform, interleaver, coding) combination.
 static bool valid_mode(int bw, int wn, int ilen, int ck)
 {
 	if (bw < 0 || bw >= 12 || wn < 0 || wn >= 14 || ilen < 0 || ilen >= 4)
@@ -47,6 +51,7 @@ static bool valid_mode(int bw, int wn, int ilen, int ck)
 	return true;
 }
 
+// Run one profile through the loopback and report its bit errors.
 static bool run_mode(int bw, int wn, int ilen, int ck, bool verbose)
 {
 	MConfig cfg{};
@@ -128,6 +133,7 @@ static bool run_mode(int bw, int wn, int ilen, int ck, bool verbose)
 	return true;
 }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(int argc, char **argv)
 {
 	setbuf(stdout, NULL);

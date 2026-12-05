@@ -8,14 +8,19 @@ uint8_t m_bits[2000000];
 int     m_bit_cnt;
 int     m_bits_in_block;
 
+// Tell the bit packer the interleaver block size for a configuration.
 void tx_data_conf(MConfig conf) {
 	m_bits_in_block = iinfo[conf.bw][conf.wn][conf.ilen].n_in_bits;
 	//printf("Bits %d\n", m_bits_in_block);
 }
+
+// Clear the partial-block bit buffer; call before a new transmission.
 void tx_data_reset(void) {
 	m_bit_cnt = 0;
 }
 
+// Pack the input bits into whole interleaver blocks and transmit each one (encode, puncture,
+// interleave, map).  A trailing partial block is not sent; callers zero-pad.
 void tx_data(uint8_t *in, int len) {
 	if (m_bits_in_block <= 0 || m_bits_in_block > (int)sizeof(m_bits))
 		return;

@@ -9,6 +9,8 @@
 #include "radio.h"
 #include "modem.h"
 
+// Validate and install a profile.  May be called again between bursts (stop the receive
+// thread first); a rejected profile leaves the previous one in place and returns MODEM_ERR_CONFIG.
 int Modem::configure(const ModemConfig &c)
 {
 	BlockProfile p;
@@ -37,6 +39,8 @@ int Modem::configure(const ModemConfig &c)
 	return MODEM_OK;
 }
 
+// Null-stuff the caller's bits to whole interleaver blocks, transmit them as one burst and
+// block until the samples have gone out.  Returns the bits sent including the stuffing.
 long Modem::transmit_data(const uint8_t *buffer, size_t length_in_bits)
 {
 	if (!m_configured) return MODEM_ERR_STATE;
@@ -62,6 +66,7 @@ long Modem::transmit_data(const uint8_t *buffer, size_t length_in_bits)
 	return rc;
 }
 
+// Start the receive thread (and the radio reader unless SMODEM_NO_READER is set).
 void Modem::start_receive()
 {
 	if (m_run.exchange(true)) return;
@@ -72,6 +77,7 @@ void Modem::start_receive()
 	m_thread = std::thread(&Modem::rx_loop, this);
 }
 
+// Stop the receive thread and the reader, cancelling a blocked radio read, and drop DCD.
 void Modem::stop_receive()
 {
 	if (!m_run.exchange(false)) return;
@@ -97,6 +103,8 @@ int Modem::block_period_ms(int samples) const
 	return (int)(1500.0 * (double)samples / (double)rate);
 }
 
+// Receive thread body: pull decoded blocks, drive the data and DCD callbacks, and drop DCD
+// after a block and a half with nothing decoded.
 void Modem::rx_loop()
 {
 	auto last_block = std::chrono::steady_clock::now();
@@ -124,6 +132,7 @@ void Modem::rx_loop()
 	}
 }
 
+// Printable text for a ModemError code.
 const char *Modem::error_text(int e) const
 {
 	switch (e) {

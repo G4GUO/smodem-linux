@@ -29,6 +29,8 @@ static FLT m_acc;
 static FLT m_delta;
 int(*m_dec_func)(void);
 void (*rx_stage2_hook)(fcmplx s) = 0;
+
+// Rate of the demodulator's own stream, in samples per second (the rate plan's modem rate).
 int rx_get_rate(void) { return (int)m_srate; }
 
 //
@@ -48,6 +50,9 @@ int hbf(fcmplx *in, fcmplx *out, int len) {
 	}
 	return op;
 }
+
+// Mix the complex stream by -delta radians per sample to remove the Table D-I sub-carrier
+// offset.  The NCO phase is carried across calls, so the stream can be fed in chunks.
 void rx_freq_adj(fcmplx *in, fcmplx *out, FLT delta, int len) {
 	fcmplx nco;
 	fcmplx s;
@@ -64,6 +69,9 @@ void rx_freq_adj(fcmplx *in, fcmplx *out, FLT delta, int len) {
 	double frac = modf(m_acc / (2 * M_PI), &iptr);
 	m_acc = (FLT)(2 * M_PI*frac);
 }
+
+// Slide the last fn samples of a filter-history buffer to the front and return the write
+// pointer for new samples (memmove: source and destination overlap when fn > n).
 fcmplx *buff_update(fcmplx *in, int n, int fn) {
 	// memmove, not memcpy: when fn > n the source and destination overlap, and an
 	// overlapping memcpy is undefined (AddressSanitizer aborts on it).  memmove
@@ -71,6 +79,8 @@ fcmplx *buff_update(fcmplx *in, int n, int fn) {
 	memmove(in, &in[n], sizeof(fcmplx)*fn);
 	return &in[fn];
 }
+
+// Complex FIR: one output sample from len taps and the matching history.
 fcmplx fir(fcmplx *in, FLT *c, int len) {
 	fcmplx s;
 	s.re = in[0].re*c[0];
@@ -81,16 +91,22 @@ fcmplx fir(fcmplx *in, FLT *c, int len) {
 	}
 	return s;
 }
+
+// Legacy decimation selector: pass the block through unchanged.
 int decimate_x1(void) {
 	for (int i = 0; i < R_SAMPLES; i++) m_sam_out[i] = m_sama[i];
 	return R_SAMPLES;
 }
+
+// Legacy decimation by two via the halfband filter.
 int decimate_x2(void) {
 	int n = R_SAMPLES;
 	// Decimate by 2 and write to output array
 	n = hbf(m_sama, m_sam_out, n);
 	return n;
 }
+
+// Legacy decimation by four: two halfband stages.
 int decimate_x4(void) {
 	int n = R_SAMPLES;
 	// Decimate by 2 and write to output array
@@ -98,6 +114,8 @@ int decimate_x4(void) {
 	n = hbf(m_samb, m_sam_out, n);
     return n;
 }
+
+// Legacy decimation by eight: three halfband stages.
 int decimate_x8(void) {
 	int n = R_SAMPLES;
 	// Decimate by 2 and write to output array
@@ -107,6 +125,8 @@ int decimate_x8(void) {
 	return n;
 
 }
+
+// Legacy decimation by sixteen: four halfband stages.
 int decimate_x16(void) {
 	int n = R_SAMPLES;
 	// Decimate by 2 and write to output array
@@ -148,6 +168,10 @@ void rx_config(MConfig cfg) {
 #endif
 	rx_stage_a_bw(cfg.bw);
 }
+
+// Receive front end: scale the radio's int16 samples, remove the sub-carrier offset, apply
+// the matched RRC, and hand each output sample to rx_stage2_hook (the streaming path) or to
+// the legacy stage A state machine.
 void rx_pre_samples(scmplx *in, int len) {
 	if (len <= 0) return;
 	std::vector<fcmplx> s((size_t)len);

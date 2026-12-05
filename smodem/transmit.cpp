@@ -24,6 +24,9 @@ static int m_tx_rate = 0;
 void (*tx_sample_hook)(const scmplx *s, int len) = 0;
 static scmplx m_tx_array[TX_BUFF_LEN];
 
+// Hand one full block of shaped samples to the test sink or the radio, then reset the block
+// pointer.  A test sink takes the block instead of the radio, so a loopback is resampled by
+// the caller.
 static void tx_emit(void) {
 	// A test sink takes the whole block and the signal is not fed anywhere else:
 	// the sample-level loopback resamples it itself before presenting it to the
@@ -43,6 +46,7 @@ static void tx_emit(void) {
 	m_tx_bp = 0;
 }
 
+// Store one shaped sample (after the sub-carrier offset) and emit the block when it fills.
 static void tx_sample(fcmplx s) {
 	m_tx_array[m_tx_bp++] = tx_offset(s);
 	if (m_tx_bp >= TX_BUFF_LEN)
@@ -66,6 +70,8 @@ void tx_flush(void) {
 	tx_emit();
 }
 
+// One stage of the halfband interpolator: the even phase is the delayed input, the odd phase
+// the even-tap low-pass, so the TX+RX cascade stays linear phase and has one DC gain.
 static void hbf_sub(fcmplx *in, fcmplx *out, FLT *c, int n) {
 	// Two phases of a halfband interpolator.  The even output is the even-tap
 	// (0.5 lowpass) phase; the odd output is the centre tap on the centre input.
@@ -85,6 +91,7 @@ static void hbf_sub(fcmplx *in, fcmplx *out, FLT *c, int n) {
 	out[1] = s;
 }
 
+// Shift a delay line one sample left and append s.
 static void f_shift(fcmplx s, fcmplx *inout, int len) {
 	for (int i = 0; i < len - 1; i++) {
 		inout[i] = inout[i + 1];
@@ -98,10 +105,12 @@ static void f_shift(fcmplx s, fcmplx *inout, int len) {
 
 void(*m_interp_func)(fcmplx s);
 
+// Emit the symbol at the base rate (rate conversion of 1).
 void interpolate_x1(fcmplx s) {
 	tx_sample(s);
 }
 
+// Emit the symbol at twice the base rate.
 void interpolate_x2(fcmplx s) {
 	// + 1: hbf_sub() reads in[n - i] down to in[n], so it needs n + 1 inputs.
 	// The extra element is never written here and stays zero, which is what the
@@ -114,6 +123,7 @@ void interpolate_x2(fcmplx s) {
 	tx_sample(out[1]);
 }
 
+// Emit the symbol at four times the base rate.
 void interpolate_x4(fcmplx s) {
 	// + 1: hbf_sub() reads in[n - i] down to in[n], so it needs n + 1 inputs.
 	// The extra element is never written here and stays zero, which is what the
@@ -127,6 +137,7 @@ void interpolate_x4(fcmplx s) {
 	interpolate_x2(out[1]);
 }
 
+// Emit the symbol at eight times the base rate.
 void interpolate_x8(fcmplx s) {
 	// + 1: hbf_sub() reads in[n - i] down to in[n], so it needs n + 1 inputs.
 	// The extra element is never written here and stays zero, which is what the
@@ -140,6 +151,7 @@ void interpolate_x8(fcmplx s) {
 	interpolate_x4(out[1]);
 }
 
+// Emit the symbol at sixteen times the base rate.
 void interpolate_x16(fcmplx s) {
 	// + 1: see interpolate_x2 -- hbf_sub() needs n + 1 inputs.
 	static fcmplx mm[HBN / 2 + 1];
@@ -151,6 +163,7 @@ void interpolate_x16(fcmplx s) {
 	interpolate_x8(out[1]);
 }
 
+// Emit the symbol at 32 times the base rate.
 void interpolate_x32(fcmplx s) {
 	// + 1: see interpolate_x2 -- hbf_sub() needs n + 1 inputs.
 	static fcmplx mm[HBN / 2 + 1];
@@ -165,6 +178,8 @@ void interpolate_x32(fcmplx s) {
 void (*tx_symbol_hook)(fcmplx s) = 0;
 int tx_dsp_bypass = 0;
 
+// Accept one transmitted symbol: pulse-shape it, pass it to the symbol hook (tests) and send
+// the resulting samples on.
 void tx_symbol(fcmplx s) {
 	if (tx_symbol_hook)
 		tx_symbol_hook(s);
@@ -177,8 +192,10 @@ void tx_symbol(fcmplx s) {
 		m_interp_func(m[i]);
 }
 
+// The transmitter's output rate, in samples per second.
 int tx_get_rate(void) { return m_tx_rate; }
 
+// Reset the transmitter's state (buffers, rate converter, shaper) for a new burst.
 void tx_init(void) {
 
 	// Create the raised cosine filter.  tx_config() rebuilds it if the bandwidth wants
@@ -195,6 +212,7 @@ void tx_init(void) {
 	m_interp_func = interpolate_x1;
 }
 
+// Select the rate converter and shaper for a profile and reset them.
 void tx_config(MConfig cfg) {
 
 	// Rate plan: choose the radio rate and factor it into the RRC phases and

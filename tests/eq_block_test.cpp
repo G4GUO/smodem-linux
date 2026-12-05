@@ -8,13 +8,17 @@
 #include "mdefs.h"
 #include <cmath>
 
+// Test copy of the block solver, so it can be checked against known CIRs and variances.
 bool appd_eq_block_solve(const fcmplx *y, int M, const fcmplx *h, int L, float sigma2,
                          fcmplx *s, int N, const fcmplx *prior = 0, float lambda = 0.0f,
                          const float *lam_i = 0, double *var = 0);
+
+// Test copy of the time-varying block solver, for the same reason.
 bool appd_eq_block_solve_tv(const fcmplx *y, int M, const fcmplx *hm, int L, float sigma2,
                             fcmplx *s, int N, const fcmplx *prior = 0, float lambda = 0.0f,
                             const float *lam_i = 0, double *var = 0);
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main()
 {
 	const int L = 8, N = 256;

@@ -25,6 +25,8 @@ uint8_t walsh_churn4(FLT *m) {
 	return mi;
 }
 
+// Correlate one 32-chip Walsh symbol against the four scrambled di-bit patterns and return
+// the best one (the legacy preamble/chip demodulator).
 uint8_t walsh_decode4(fcmplx *in, int len) {
 	FLT m[4];
 
@@ -38,6 +40,8 @@ uint8_t walsh_decode4(fcmplx *in, int len) {
 	}
 	return walsh_churn4(m);
 }
+
+// As walsh_decode4 for the 8-way (quad-bit) chip form.
 uint8_t walsh_decode8(fcmplx *in, int len) {
 	FLT m[4];
 
@@ -51,6 +55,8 @@ uint8_t walsh_decode8(fcmplx *in, int len) {
 	}
 	return walsh_churn4(m);	FLT s[4];
 }
+
+// Fast 16-point Walsh-Hadamard transform of sixteen soft metrics.
 int walsh_churn16(FLT *m) {
 
 	FLT s[16];
@@ -81,6 +87,8 @@ int walsh_churn16(FLT *m) {
 	}
 	return mi;
 }
+
+// Decode one Walsh symbol against 16 scrambled patterns.
 uint8_t walsh_decode16(fcmplx *in, int len) {
 	FLT m[16];
 
@@ -106,6 +114,8 @@ uint8_t walsh_decode16(fcmplx *in, int len) {
 	}
 	return walsh_churn16(m);
 }
+
+// Decode one Walsh symbol against 32 scrambled patterns (the quad-bit high-bandwidth form).
 uint8_t walsh_decode32(fcmplx *in, int len) {
 	FLT m[16];
 
@@ -146,6 +156,8 @@ uint8_t parse_fixed_section(fcmplx *in, int len) {
 	db = walsh_decode4( m_wbuff, len);
 	return db;
 }
+
+// De-scramble the Count section with the count PN sequence and decode its Walsh symbol.
 uint8_t parse_count_section(fcmplx *in, int len) {
 	uint8_t db;
 	// Descramble
@@ -156,6 +168,8 @@ uint8_t parse_count_section(fcmplx *in, int len) {
 	db = walsh_decode4(m_wbuff, len);
 	return db;
 }
+
+// De-scramble the WID section with the WID PN sequence and decode its Walsh symbol.
 uint8_t parse_wid_section(fcmplx *in, int len) {
 	uint8_t db;
 	// Descramble
@@ -166,6 +180,9 @@ uint8_t parse_wid_section(fcmplx *in, int len) {
 	db = walsh_decode4(m_wbuff, len);
 	return db;
 }
+
+// Assemble the Count di-bits into the number of remaining super-frames, checking the three
+// parity bits; false when they disagree (a corrupted read).
 bool parse_count(uint8_t *c, uint8_t &cnt) {
 	uint8_t b[8];
 	b[7] = c[3] >> 1;
@@ -186,6 +203,9 @@ bool parse_count(uint8_t *c, uint8_t &cnt) {
 	if (b[5] ^ b[0] ^ b[1] ^ b[2]) return false;
 	return true;
 }
+
+// Decode the WID di-bits into waveform, interleaver and constraint length, checking the parity
+// bits.  The bandwidth is the caller's, since nothing in the preamble carries it.
 bool parse_wid(uint8_t *w, MConfig &cfg) {
 	uint8_t d[10];
 	// D.5.2.1.3.2: w4 holds d9,d8 ... w0 holds d1,d0.

@@ -20,6 +20,7 @@ fcmplx m_delay[DELAY_N];
 int m_delay_ptr;
 int m_n_paths;
 
+// Seed the legacy channel simulator's generators.
 void random_init(void) {
 	s0a = 0x12345;
 	s1a = 0x56789;
@@ -30,6 +31,8 @@ void random_init(void) {
 	s2b = 0x197BCDE;
 	s3b = 0xAB123CD;
 }
+
+// Uniform random number in [-1,1].
 double random_a(void) {
 
 	s0a = ((s0a & 0xFFFFFFFE) << 12) ^ (((s0a << 13) ^ s0a) >> 19);
@@ -38,6 +41,8 @@ double random_a(void) {
 	double m = s0a^s1a^s2a;
 	return m / 0xFFFFFFFF;
 }
+
+// Uniform random number in [0,1).
 double random_b(void) {
 
 	s0b = ((s0b & 0xFFFFFFFE) << 18) ^ (((s0b << 6) ^ s0b) >> 13);
@@ -49,6 +54,7 @@ double random_b(void) {
 	return ((m / 0xFFFFFFFF)*(2 * M_PI));
 }
 
+// One complex Gaussian noise sample.
 fcmplx noise(void) {
 	fcmplx n;
 	float a = (float)sqrt(-2 * log10(random_a()));
@@ -58,13 +64,19 @@ fcmplx noise(void) {
 
 	return n;
 }
+
+// Reset the noise generator.
 void noise_init(void) {
 	random_init();
 }
+
+// Set the noise level from an SNR in dB.
 void noise_set_sn(double sn) {
 	m_r = (float)pow(10, sn / 18);
 	m_f = 1.0f / (1 + m_r);
 }
+
+// Add the current noise level to one sample.
 fcmplx noise_add(fcmplx s) {
 	s.re = (float)(s.re*m_r + noise().re)*m_f;
 	s.im = (float)(s.im*m_r + noise().im)*m_f;
@@ -73,6 +85,7 @@ fcmplx noise_add(fcmplx s) {
 
 static PathVars m_paths[MAX_PATHS];
 
+// Apply a frequency offset to one sample, carrying the phase accumulator across calls.
 fcmplx chansim_freq_offset(fcmplx s, float &acc, float delta) {
 	fcmplx nco;
 	fcmplx out;
@@ -86,6 +99,8 @@ fcmplx chansim_freq_offset(fcmplx s, float &acc, float delta) {
 	acc = (FLT)(2 * M_PI*frac);
 	return out;
 }
+
+// Apply a sinusoidal fade of the given depth to one sample.
 fcmplx chansim_fade(fcmplx s, float &acc, float delta, float mag) {
 	float x = (1.0f + cos(acc))/2.0f;
 	x = x * (1 - mag);
@@ -98,6 +113,8 @@ fcmplx chansim_fade(fcmplx s, float &acc, float delta, float mag) {
 	acc = (FLT)(2 * M_PI*frac);
 	return s;
 }
+
+// Advance one multipath tap and return its contribution for the next sample.
 fcmplx chansim_path(int id) {
 	fcmplx p;
 	// Get the delayed sample
@@ -109,6 +126,8 @@ fcmplx chansim_path(int id) {
 	p.im *= m_paths[id].mag;
 	return p;
 }
+
+// Load a multipath channel description (paths, offsets, fades).
 void chansim_config(ChannelSim chan) {
 	m_n_paths = chan.n_p;
 	noise_init();
@@ -123,9 +142,13 @@ void chansim_config(ChannelSim chan) {
 		printf("Fade Mag %f\n", m_paths[i].fade_mag);
 	}
 }
+
+// Set the legacy simulator's sample rate.
 void chansim_sample_rate(int sr) {
 	m_sample_rate = sr;
 }
+
+// Run a block through the legacy multipath channel simulator.
 void chansim(scmplx *in, int len) {
 	fcmplx s;
 	for (int i = 0; i < len; i++)

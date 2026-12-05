@@ -30,11 +30,13 @@
 
 static std::atomic<bool> m_running{true};
 
+// SIGINT handler: ask the command loop to stop.
 static void on_signal(int)
 {
 	m_running = false;
 }
 
+// Sleep for a whole number of milliseconds.
 static void sleep_ms(int ms)
 {
 	std::this_thread::sleep_for(std::chrono::milliseconds(ms));
@@ -43,6 +45,8 @@ static void sleep_ms(int ms)
 // ---------------------------------------------------------------- RX capture
 
 static std::vector<fcmplx> g_cap;
+
+// Receive hook that stores the capture for the legacy rx command.
 static void capture_hook(fcmplx s) { g_cap.push_back(s); }
 
 static scmplx g_rx_buff[R_SAMPLES];
@@ -54,6 +58,7 @@ static int g_last_bw = -1, g_last_wn = -1;
 static long g_rx_errors = -1;      // -1: no burst decoded
 static long g_rx_bits = 0;
 
+// Transmit one payload (or a continuous stream) at a profile; the legacy CLI's tx command.
 static bool do_tx(int bw_khz, int wn, int ilen = I_S, bool continuous = false,
                   bool quiet = false)
 {
@@ -300,6 +305,7 @@ static void usage(void)
 	       "  quit\n");
 }
 
+// Parse and run one command line (from -c or stdin).
 static bool run_command(const std::string &line)
 {
 	char buf[256];
@@ -377,6 +383,7 @@ static bool run_command(const std::string &line)
 	return true;
 }
 
+// CLI entry point: open the radio if built with it, then run the command loop.
 int main(int argc, char **argv)
 {
 #ifdef __RADIO__

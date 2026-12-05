@@ -32,6 +32,8 @@ FLT mag(fcmplx *in, int len ) {
 	sum = sqrt(sum / len);
 	return sum;
 }
+
+// Circular buffer of the most recent TLEN symbols for the legacy preamble detector.
 fcmplx *fixed_buffer(fcmplx s) {
 	// Input new sample
 	m_buff_a[(TLEN * 2) + m_ptr_a] = s;
@@ -53,6 +55,9 @@ void create_fixed(fcmplx *out, int sylen, uint8_t val ) {
 		out[i] = symbol_map_8psk[(dibit_walsh[val][i % 4] + fixedPN[i%256]) % 8];
 	}
 }
+
+// Build the differentially decoded reference the frequency-tolerant detector correlates
+// against.
 void create_fixed_diff_ref(fcmplx *in, fcmplx *out, int len) {
 
 	for (int i = 0; i < len - 1; i++) {
@@ -61,6 +66,7 @@ void create_fixed_diff_ref(fcmplx *in, fcmplx *out, int len) {
 	}
 }
 
+// Set the legacy state machine's symbol size from the bandwidth.
 void rx_stage_a_bw(int bw) {
     // Calculate from the BW the size of the Walsh symbols etc
 	m_sz = winpre[bw];
@@ -83,6 +89,9 @@ void diff_samples(fcmplx *in, fcmplx *out, int len) {
 		out[i].im = cmultImagConj(in[j], in[j + 2]);
 	}
 }
+
+// Correlate the differential samples against the Fixed reference; the result magnitude is
+// the detection metric.
 fcmplx correlate_fixed_section(fcmplx *in, fcmplx *ref, int len) {
 	fcmplx s;
 	s.re = cmultRealConj( in[0], ref[0] );
@@ -93,6 +102,9 @@ fcmplx correlate_fixed_section(fcmplx *in, fcmplx *ref, int len) {
 	}
 	return s;
 }
+
+// Count the reference positions the correlation agrees with: a confidence for the legacy
+// detector rather than a single correlation peak.
 int vote_fixed_section(fcmplx *in, fcmplx *ref, int len) {
 	fcmplx s;
 	int votes = 0;
@@ -105,6 +117,7 @@ int vote_fixed_section(fcmplx *in, fcmplx *ref, int len) {
 	return votes;
 }
 
+// Enter the legacy free-running receive state for a profile.
 void rx_stage_a_late_entry(MConfig cfg) {
 	rx_frame_config(cfg);
 	deinterleave_config(cfg);
@@ -112,10 +125,15 @@ void rx_stage_a_late_entry(MConfig cfg) {
 	viterbi_config(cfg);
 	m_state = STATE_LATE;
 }
+
+// Return the legacy state machine to hunting.
 void rx_stage_a_leave_late_entry(void) {
 	m_state = STATE_HUNT;
 }
 
+// Legacy preamble detector: differential correlation against the Fixed section.  It never
+// accepts in this port (the shipped path finds the preamble in appd_rx.cpp); kept as the
+// skeleton of the streaming design.
 bool rx_detect_preamble(fcmplx *p, int &mp) {
 	// Correlate the rx seq differential vs reference diff
 	// Compensates for frequency error
@@ -143,6 +161,9 @@ bool rx_detect_preamble(fcmplx *p, int &mp) {
 	}
 	return false;
 }
+
+// Legacy free-running receive state machine, fed one symbol at a time.  Incomplete in this
+// port and not used by the shipped decode path, which drives appd_rx.cpp over a window.
 void rx_stage_a(fcmplx s) {
 	static int     m_sample_count;
 	static uint8_t m_dibit[10];

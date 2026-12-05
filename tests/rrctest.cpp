@@ -16,6 +16,7 @@
 #include "rrc.h"
 #include "resample.h"
 
+// The shaped impulse response the test expects, in symbol periods.
 static std::vector<fcmplx> impulse_response(int sps, int symbols)
 {
     std::vector<fcmplx> out;
@@ -35,6 +36,7 @@ static std::vector<fcmplx> impulse_response(int sps, int symbols)
     return out;
 }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(void)
 {
     const int SYMBOLS = 120;

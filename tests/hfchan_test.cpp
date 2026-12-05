@@ -3,6 +3,7 @@
 #include <vector>
 #include "hfchan.h"
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main()
 {
 	for (const char *name : {"quiet", "static3b"}) {

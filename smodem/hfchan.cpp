@@ -14,6 +14,7 @@
 
 static unsigned long long g_rng = 0x9e3779b97f4a7c15ull;
 
+// Uniform random number in [0,1) from the simulator's xorshift generator.
 static double urand(void)
 {
 	g_rng ^= g_rng << 13;
@@ -31,6 +32,7 @@ static double gauss(void)
 	return sqrt(-2.0 * log(u1)) * cos(2.0 * M_PI * u2);
 }
 
+// Smallest power of two not below n.
 static int next_pow2(int n)
 {
 	int p = 1;
@@ -87,6 +89,8 @@ static void fading_gains(int n, double fs, double spread_hz, std::vector<fcmplx>
 	}
 }
 
+// Fill a channel description from a profile name: the F.1487 mid-latitude paths or a
+// MIL-STD-188-110D Table D-LXV static profile.
 bool hfchan_profile(const char *name, HfChan *c)
 {
 	if (!c) return false;
@@ -138,6 +142,8 @@ bool hfchan_profile(const char *name, HfChan *c)
 	return false;
 }
 
+// Apply a channel to a block in place: each path a faded, fractionally delayed copy, the sum
+// normalised to unit power, then the carrier offset.
 void hfchan_apply(fcmplx *x, int n, double fs, const HfChan &c, unsigned seed,
                   double *out_peak)
 {

@@ -44,18 +44,21 @@ static size_t     m_rxpos = 0;
 
 static char       m_err[192] = "no error";
 
+// Record the last radio error together with the operation that failed.
 static void set_err(const char *what, int code)
 {
     snprintf(m_err, sizeof(m_err), "%s: %s", what, rb_strerror(code));
     fprintf(stderr, "radioberry: %s\n", m_err);
 }
 
+// Integer environment setting (SMODEM_RADIO_*), or the default.
 static int env_int(const char *name, int dflt)
 {
     const char *v = getenv(name);
     return (v && *v) ? atoi(v) : dflt;
 }
 
+// Floating-point environment setting (SMODEM_RADIO_*), or the default.
 static double env_double(const char *name, double dflt)
 {
     const char *v = getenv(name);
@@ -66,11 +69,15 @@ static double env_double(const char *name, double dflt)
 
 static std::atomic<int> m_rx_cancel{0};
 
+// Ask a blocking receive to return.  The sample loop checks this flag, which is how
+// Modem::stop_receive() breaks out of a wait.
 void radioberry_cancel_receive(int on)
 {
     m_rx_cancel = on;
 }
 
+// Apply the common radio settings (ADC rate, blocking mode, PTT hold, drive, gain,
+// frequency) to one context.
 static void configure_ctx(rb *r, int tx_role)
 {
     rb_set_sample_rate(r, m_radio_rate);
@@ -82,6 +89,8 @@ static void configure_ctx(rb *r, int tx_role)
     rb_set_frequency(r, (int64_t)env_double("SMODEM_RADIO_FREQ", 14e6));
 }
 
+// Open the transmit and receive boards named by SMODEM_TX_IP / SMODEM_RX_IP (or
+// SMODEM_RADIO_IP, or the bench defaults) and apply the settings.  <0 on failure.
 int radioberry_open(void)
 {
     // Two boards are supported: one transmits and one receives.  SMODEM_TX_IP and
@@ -139,6 +148,7 @@ int radioberry_open(void)
     return 0;
 }
 
+// Close both radios.
 void radioberry_close(void)
 {
     if (m_keyed) {
@@ -186,6 +196,8 @@ int radioberry_set_tx_rate(double hz)
     return 0;
 }
 
+// Set the receiver's output rate and reset its converter and FIFO, so a profile change
+// starts from a clean state.
 int radioberry_set_rx_rate(double hz)
 {
     int r = (int)(hz + 0.5);
@@ -198,6 +210,8 @@ int radioberry_set_rx_rate(double hz)
     return 0;
 }
 
+// Set the ADC rate (48, 96, 192 or 384 kSa/s -- the gateware supports only those) and
+// reconfigure both converters for it.
 int radioberry_set_radio_rate(double hz)
 {
     int r = (int)(hz + 0.5);
@@ -218,6 +232,7 @@ int radioberry_set_radio_rate(double hz)
     return 0;
 }
 
+// Set the transmit and the receive rate together.
 int radioberry_set_sample_rate(double hz)
 {
     int rc = radioberry_set_tx_rate(hz);
@@ -226,6 +241,7 @@ int radioberry_set_sample_rate(double hz)
     return radioberry_set_rx_rate(hz);
 }
 
+// Tune both boards to hz.
 int radioberry_set_frequency(double hz)
 {
     if (!m_open_tx)
@@ -258,6 +274,7 @@ int radioberry_got_to_transmit(void)
     return 0;
 }
 
+// Unkey the transmitter and flush its buffer: back to receiving.
 int radioberry_got_to_receive(void)
 {
     if (!m_open_tx)
@@ -270,6 +287,7 @@ int radioberry_got_to_receive(void)
     return 0;
 }
 
+// One antenna, one radio: duplex means unkeyed and listening.
 int radioberry_got_to_duplex(void)
 {
     // One radio, one antenna: duplex means unkeyed and listening.
@@ -389,6 +407,7 @@ int radioberry_receive_samples(scmplx *s, int len)
     return len;
 }
 
+// Text of the last radio error.
 const char *radioberry_error(void)
 {
     return m_err;

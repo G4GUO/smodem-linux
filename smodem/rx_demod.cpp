@@ -16,6 +16,8 @@ FLT m_noise_acc = 0;
 
 void(*demod)(fcmplx s);
 
+// Running mean of the symbol error magnitude over the last NOISE_N symbols: the legacy
+// noise/AGC estimate.
 FLT noise_update(FLT noise) {
 	m_noise_acc = m_noise_acc + noise - m_noise[m_noise_ptr];
 	m_noise[m_noise_ptr] = noise;
@@ -23,9 +25,14 @@ FLT noise_update(FLT noise) {
 	return m_noise_acc;
 
 }
+
+// Empty stub: the Walsh receive demodulator was never ported.  Waveform 0 is decoded in
+// appd_rx.cpp.
 void demod_walsh(fcmplx s) {
 
 }
+
+// Legacy per-symbol slicer for BPSK: de-scramble, slice, and emit the bits.
 void demod_bpsk(fcmplx s) {
 	fcmplx m;
 	// De-scramble the symbol
@@ -33,6 +40,8 @@ void demod_bpsk(fcmplx s) {
 	m.im = cmultImagConj(s, symbol_map_8psk[scram_tab[m_sc_count] & 0x07]);
 	m_sc_count = (m_sc_count + 3) % SCRAM_SEQ_N;
 }
+
+// Legacy per-symbol slicer for QPSK: de-scramble, slice, and emit the bits.
 void demod_qpsk(fcmplx s) {
 	fcmplx m;
 	// De-scramble the symbol
@@ -40,6 +49,8 @@ void demod_qpsk(fcmplx s) {
 	m.im = cmultImagConj(s, symbol_map_8psk[scram_tab[m_sc_count] & 0x07]);
 	m_sc_count = (m_sc_count + 3) % SCRAM_SEQ_N;
 }
+
+// Legacy per-symbol slicer for 8PSK, including the soft values the legacy decoder used.
 void demod_8psk(fcmplx s) {
 	fcmplx m;
 	// De-scramble the symbol
@@ -80,15 +91,23 @@ void demod_8psk(fcmplx s) {
 	}
 	// calculate the LLR
 }
+
+// Incomplete stub: advances the scrambler only.  16QAM is demodulated in appd_rx.cpp.
 void demod_16qam(fcmplx s) {
 	m_sc_count = (m_sc_count + 4) % SCRAM_SEQ_N;
 }
+
+// Incomplete stub: advances the scrambler only.  32QAM is demodulated in appd_rx.cpp.
 void demod_32qam(fcmplx s) {
 	m_sc_count = (m_sc_count + 5) % SCRAM_SEQ_N;
 }
+
+// Incomplete stub: advances the scrambler only.  64QAM is demodulated in appd_rx.cpp.
 void demod_64qam(fcmplx s) {
 	m_sc_count = (m_sc_count + 6) % SCRAM_SEQ_N;
 }
+
+// Nearest-constellation slicer for 256QAM in the legacy demodulator.
 void demod_256qam(fcmplx s) {
 	FLT d,re,im;
 	FLT mn = 10.0;
@@ -113,6 +132,8 @@ void demod_256qam(fcmplx s) {
 			deinterleave_load(-mn);
 	}
 }
+
+// Point the legacy demodulator at the mode's slicer.
 void rx_demod_config(MConfig cfg) {
 	m_sc_count = 0;
 	switch (mode[cfg.wn]) {
@@ -144,12 +165,16 @@ void rx_demod_config(MConfig cfg) {
 		break;
 	}
 }
+
+// Reset the legacy demodulator's scrambler position and noise estimate for a new burst.
 void rx_demod_reset(void) {
 	m_sc_count  = 0;
 	m_noise_ptr = 0;
 	m_noise_acc = 0;
 	m_noise[0]  = 0;
 }
+
+// Feed one symbol to the configured legacy slicer.
 void rx_demod(fcmplx s) {
 	demod(s);
 }

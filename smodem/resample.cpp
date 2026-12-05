@@ -5,6 +5,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+// Greatest common divisor.
 static int gcd_int(int a, int b)
 {
     while (b) {
@@ -15,12 +16,14 @@ static int gcd_int(int a, int b)
     return a;
 }
 
+// Construct an identity resampler (1:1) with no history.
 Resampler::Resampler()
     : m_L(1), m_M(1), m_K(0), m_N(0), m_in_rate(0), m_out_rate(0),
       m_written(0), m_produced(0)
 {
 }
 
+// Clear the history ring and the sample counters.
 void Resampler::reset()
 {
     m_written = 0;
@@ -29,6 +32,8 @@ void Resampler::reset()
         m_ring[i] = 0.0f;
 }
 
+// Configure a rational L/M resampler, designing a Kaiser-windowed sinc with the given taps
+// per phase.
 void Resampler::setup(int in_rate, int out_rate, int taps_per_phase)
 {
     m_in_rate  = in_rate;
@@ -73,6 +78,7 @@ void Resampler::setup(int in_rate, int out_rate, int taps_per_phase)
     }
 }
 
+// Configure the resampler with explicit filter taps instead of designing them.
 void Resampler::setup_filter(int in_rate, int out_rate, const float *taps, int ntaps)
 {
     m_in_rate  = in_rate;
@@ -91,6 +97,7 @@ void Resampler::setup_filter(int in_rate, int out_rate, const float *taps, int n
     reset();
 }
 
+// Resample n float samples, writing as many outputs as the ratio allows; returns the count.
 int Resampler::push(const float *in, int n, float *out)
 {
     const int ring = (int)(m_ring.size() / 2);
@@ -133,6 +140,7 @@ int Resampler::push(const float *in, int n, float *out)
     return produced;
 }
 
+// As push(), for interleaved int16 I/Q pairs.
 int Resampler::push_int16(const short *in, int n, short *out)
 {
     m_fin.resize((size_t)n * 2);

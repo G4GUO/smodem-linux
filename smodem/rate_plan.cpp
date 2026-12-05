@@ -12,18 +12,22 @@
 static const int kSupported[4] = { 48000, 96000, 192000, 384000 };
 static const int kBandwidthKhz[12] = { 3, 6, 9, 12, 15, 18, 21, 24, 30, 36, 42, 48 };
 
+// Greatest common divisor.
 static int gcd_i(int a, int b)
 {
 	while (b) { int t = a % b; a = b; b = t; }
 	return a > 0 ? a : 1;
 }
 
+// True for the ADC rates the Radioberry gateware implements.
 static bool supported_rate(int r)
 {
 	for (int i = 0; i < 4; i++) if (kSupported[i] == r) return true;
 	return false;
 }
 
+// Build a rate plan for a bandwidth and radio rate: symbol rate, converter ratios, the
+// modem stream rate and the samples per symbol the demodulator will see.
 static bool build(Bw bw, int radio_rate, RatePlan &p)
 {
 	p = RatePlan{};
@@ -66,11 +70,13 @@ static bool build(Bw bw, int radio_rate, RatePlan &p)
 	return true;
 }
 
+// Rate plan for an explicitly chosen radio rate.
 bool rate_plan_for_rate(Bw bw, int radio_rate, RatePlan &plan)
 {
 	return build(bw, radio_rate, plan);
 }
 
+// Rate plan for a bandwidth, using the lowest supported radio rate that carries the signal.
 bool rate_plan_for(Bw bw, RatePlan &plan)
 {
 	if ((unsigned)bw >= 12) return false;
@@ -83,6 +89,7 @@ bool rate_plan_for(Bw bw, RatePlan &plan)
 	return false;
 }
 
+// Text for a bandwidth index.
 const char *rate_plan_bandwidth_name(int bw)
 {
 	static const char *names[12] = { "3", "6", "9", "12", "15", "18",

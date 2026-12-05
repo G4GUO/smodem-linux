@@ -36,6 +36,7 @@ static uint8_t conv_parity(uint32_t x)
 	return (uint8_t)(x & 1);
 }
 
+// Build the K=7 and K=9 encoder tables once.
 void build_encode_tables(void)
 {
 	const uint32_t G1_7 = 0133, G2_7 = 0171;
@@ -102,7 +103,10 @@ static void conv_encode(uint8_t *inout, int len, int k, uint8_t (*tab)[2])
 	}
 }
 
+// Encode a block with the K=7 code.
 void k7_encode( uint8_t *inout, int len ){ conv_encode(inout, len, 7, m_k7); }
+
+// Encode a block with the K=9 code.
 void k9_encode( uint8_t *inout, int len ){ conv_encode(inout, len, 9, m_k9); }
 
 // Flat puncturing mask: position pos of the emitted rate-1/2 stream, with
@@ -115,6 +119,7 @@ static int punc_bit(const Punc &p, Ck k, int pos)
 	return (pat >> (p.mask_len - 1 - (j % p.mask_len))) & 1;
 }
 
+// Puncture an encoded stream with a mask, producing the bits actually transmitted.
 int puncture(int n, int mask, uint8_t *in, uint8_t *out, int len){
 	int m;
 	int p = 0;
@@ -129,6 +134,9 @@ int puncture(int n, int mask, uint8_t *in, uint8_t *out, int len){
 	}
 	return p;
 }
+
+// Expand a punctured stream back to the coded length, filling removed positions with zero
+// (unknown) reliability.
 int de_puncture(int n, int mask, uint8_t *in, float *out, int len){
 	int m;
 	int p = 0;
@@ -178,10 +186,13 @@ void tx_conv(uint8_t *inout, int len) {
 	}
 }
 
+// Build the encoder tables.
 void tx_conv_init(void) {
 	build_encode_tables();
 	m_configured = true;
 }
+
+// Select the constraint length and rate for a configuration.
 void tx_conv_conf(MConfig conf) {
 	if (m_configured == false) tx_conv_init();
 	m_fec  = crate[conf.bw][conf.wn];

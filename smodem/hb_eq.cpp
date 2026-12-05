@@ -20,6 +20,7 @@ static FLT  h_eq[HBEQ_HBN];   // full halfband taps
 static FLT  c_eq[(HBEQ_HBN + 1) / 4 + 1];   // compact interpolator taps
 static int  hb_ready = 0;
 
+// Build the halfband decimator's coefficient table once.
 static void hb_init(void)
 {
 	if (hb_ready) return;
@@ -58,6 +59,7 @@ static void rx2(const double *in, int n, double *out, int cap, int &nout)
 	}
 }
 
+// Solve a small dense real linear system by Gaussian elimination.
 static int solve(double a[][32], double *b, int n)
 {
 	for (int i = 0; i < n; i++) {
@@ -84,6 +86,8 @@ static int solve(double a[][32], double *b, int n)
 	return 0;
 }
 
+// Design a short magnitude equaliser that inverts the halfband/RRC cascade, for the legacy
+// equaliser path.
 int hb_equalizer(FLT *e, int max_taps, int sps, int hb, FLT rolloff)
 {
 	if (max_taps < 3) max_taps = 3;

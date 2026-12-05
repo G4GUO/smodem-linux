@@ -13,24 +13,38 @@ extern uint16_t scram_tab[SCRAM_SEQ_N];
 
 static std::vector<scmplx> g_tx;
 static std::vector<fcmplx> g_sym;
+
+// Transmitter symbol hook: collect the transmitted symbols for the oracle.
 static void symhook(fcmplx s) { g_sym.push_back(s); }
+
+// Transmitter sample hook: collect the burst's samples for the loopback.
 static void txhook(const scmplx *s, int n) { g_tx.insert(g_tx.end(), s, s + n); }
 static std::vector<fcmplx> g_rx2;
+
+// Receive front-end hook: collect the demodulator-rate symbol stream.
 static void rxhook(fcmplx s) { g_rx2.push_back(s); }
 static std::vector<uint8_t> g_out;
 static std::vector<fcmplx> g_z;
+
+// Equaliser output hook: collect the equalised symbols for the EVM check.
 static void zhook(fcmplx z) { g_z.push_back(z); }
 static long g_data_start = 0, g_frames = 0, g_K = 0, g_U = 0;
+
+// Oracle symbol at frame f, symbol u: the transmitted symbol, for the EVM diagnostic.
 static fcmplx oracle_hook(int f, int u)
 {
 	long si = g_data_start + (long)f * (g_K + g_U) + g_K + u;
 	if (si < 0 || si >= (long)g_sym.size()) return fcmplx{0, 0};
 	return g_sym[(size_t)si];
 }
+
+// Decoder output hook: keep the last decoded block.
 static void outhook(const uint8_t *b, int n) { g_out.assign(b, b + n); }
 
 
 static uint32_t rng = 0x13579bdfu;
+
+// Deterministic pseudo-random number: the seed is fixed so a failure reproduces.
 static uint32_t rnd(void) { rng = rng * 1664525u + 1013904223u; return rng; }
 
 // ---- AWGN / BER harness -------------------------------------------------
@@ -72,12 +86,14 @@ static bool     g_last_decoded = false;
 static std::vector<uint8_t> g_coded;   // transmitted interleaved coded bits
 static int      g_raw_bits = 0, g_raw_err = 0;
 
+// Uniform random number in [0,1), for the test noise.
 static double urand(void)
 {
 	g_nseed = g_nseed * 1664525u + 1013904223u;
 	return ((double)((g_nseed >> 8) & 0xFFFFFFu) + 1.0) / 16777217.0;
 }
 
+// Unit-variance Gaussian sample, for the test noise.
 static double gauss(void)
 {
 	double u1 = urand(), u2 = urand();
@@ -111,6 +127,9 @@ static void llr_hook(const FLT *llr, int len)
 	}
 }
 
+// Run one profile through transmit-chain, optional channel and noise, receiver and FEC, and
+// return whether the payload came back exactly.  Records the bit error counts the trial loop
+// aggregates.
 static bool run(int bw, int wn, int ilen, int ck, bool verbose)
 {
 	MConfig cfg{};
@@ -639,6 +658,7 @@ static bool run(int bw, int wn, int ilen, int ck, bool verbose)
 	return errors == 0;
 }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(int argc, char **argv)
 {
 	setbuf(stdout, NULL);

@@ -43,12 +43,19 @@ static int g_last_sync = 0;
 static int g_last_block_samples = 0;
 static int g_last_pre_samples = 0;
 
+// Samples one interleaver block of the mode the last call read from the preamble; 0 when
+// no preamble could be read.  A streaming caller sizes its window from this rather than from
+// its own configuration.
 int appd_rx_last_block_samples(void) { return g_last_block_samples; }
+
+// Samples the preamble ahead of that block; 0 when no preamble could be read.
 int appd_rx_last_pre_samples(void) { return g_last_pre_samples; }
 // How many interleaver blocks one preamble may be followed by.  1 keeps the old
 // single-block behaviour; a larger value decodes a continuous multi-block transmission.
 static int m_max_blocks = 1;
 
+// Cap how many interleaver blocks are decoded after one preamble.  1 restores the old
+// single-block behaviour; the streaming service sets 64 and feeds the decoder what it has.
 void appd_rx_set_max_blocks(int n)
 {
 	m_max_blocks = n;
@@ -70,11 +77,16 @@ struct RxContState {
 };
 static RxContState g_cont;
 
+// True when the last successful decode left timing and carrier state for the next block of
+// the same burst, so a caller can continue instead of searching for a preamble again.
 bool appd_rx_cont_armed(void) { return g_cont.armed; }
 
+// Samples the continuation's next interleaver block occupies; 0 when nothing is armed.
 int appd_rx_cont_block_samples(void) { return g_cont.armed ? g_cont.block_samples : 0; }
 
 
+// Forget the continuation.  The caller must call this whenever it moves its buffer origin,
+// because the stored sample positions describe the old one.
 void appd_rx_cont_clear(void) { g_cont.armed = false; }
 
 // The receive chain's RRC output is at the rate plan's sps (2 or 5), not a fixed 2.
@@ -83,8 +95,10 @@ void appd_rx_set_sps(int sps)
 	if (sps >= 1 && sps <= 32) m_sps = sps;
 }
 
+// Samples per symbol in the stream the demodulator is given.
 int appd_rx_get_sps(void) { return m_sps; }
 
+// Complex multiply.
 static fcmplx cmul(const fcmplx &a, const fcmplx &b)
 {
 	fcmplx r;
@@ -93,6 +107,7 @@ static fcmplx cmul(const fcmplx &a, const fcmplx &b)
 	return r;
 }
 
+// Complex conjugate.
 static fcmplx cconj(const fcmplx &a)
 {
 	fcmplx r;
@@ -101,6 +116,8 @@ static fcmplx cconj(const fcmplx &a)
 	return r;
 }
 
+// Load a profile's constants (preamble length, frame symbols, interleaver block size and
+// depth) and mark the demodulator usable.  Call before appd_rx_process().
 void appd_rx_init(MConfig cfg)
 {
 	// A different configuration starts a new stream; the old state's sample positions
@@ -208,6 +225,7 @@ bool appd_rx_cont_present(const fcmplx *s, int len)
 	return best >= 0.35f;
 }
 
+// Index of the nearest point of a constellation map.
 static int nearest(const fcmplx &s, const fcmplx *map, int n)
 {
 	int best = 0;
@@ -224,6 +242,7 @@ static int nearest(const fcmplx &s, const fcmplx *map, int n)
 
 #define EQ_MAX_TAPS 32
 
+// Complex difference.
 static fcmplx c_sub(const fcmplx &a, const fcmplx &b)
 {
 	fcmplx r;
@@ -232,6 +251,7 @@ static fcmplx c_sub(const fcmplx &a, const fcmplx &b)
 	return r;
 }
 
+// Complex quotient; returns 0 for a zero divisor.
 static fcmplx c_div(const fcmplx &a, const fcmplx &b)
 {
 	float d = b.re * b.re + b.im * b.im;
@@ -948,11 +968,16 @@ static bool read_preamble_multi(const fcmplx *sym, int nsym, MConfig &cfg, int &
 // ---- decoder-feedback (hard-information) iteration -------------------------
 
 static std::vector<uint8_t> *g_capture = 0;
+
+// Output hook that appends decoded bits to g_capture, used to recover the payload for the
+// equaliser's second (decoder-feedback) pass.
 static void capture_payload(const uint8_t *b, int n)
 {
 	if (g_capture) g_capture->assign(b, b + n);
 }
 
+// Apply the transmitter's data scrambler to one symbol number of a mode, so a decoded
+// payload can be re-encoded into the symbols the equaliser expects.
 static uint8_t eq_tx_scramble(int wn, uint8_t s)
 {
 	switch (mode[wn]) {
@@ -2300,13 +2325,16 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 	return blocks_out > 0;
 }
 
-// as appd_rx_process(), also reporting where the decoded block started and ended in the
-// supplied stream.  A streaming caller advances its buffer to consumed_samples.
+// Where the last call's search locked, in samples of the supplied stream, even when the
+// decode then failed (0 when no preamble was found).  A caller keeps its buffer from there
+// and waits for the rest of the block instead of searching again.
 int appd_rx_last_sync(void)
 {
 	return g_last_sync;
 }
 
+// As appd_rx_process(), also reporting where the decode started and how many samples it
+// consumed.  A streaming caller advances its buffer to consumed_samples.
 bool appd_rx_process_ex(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out,
                         int &start_sample, int &consumed_samples)
 {
@@ -2319,6 +2347,10 @@ bool appd_rx_process_ex(const fcmplx *s, int len, MConfig &cfg_out, int &bits_ou
 	return ok;
 }
 
+// Decode one burst from the supplied symbol-rate stream: find the preamble, read the mode,
+// equalise and decode up to appd_rx_set_max_blocks() interleaver blocks, leaving continuation
+// state for the next block.  Returns false when nothing decoded; see appd_rx_last_sync() for
+// where a search locked and appd_rx_last_block_samples() for the block size it expected.
 bool appd_rx_process(const fcmplx *s, int len, MConfig &cfg_out, int &bits_out)
 {
 	return appd_rx_process_impl(s, len, cfg_out, bits_out, false);

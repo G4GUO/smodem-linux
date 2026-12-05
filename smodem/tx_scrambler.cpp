@@ -10,6 +10,7 @@ uint16_t scram_tab[SCRAM_SEQ_N];
 static int      s_count;
 static int      w_count;
 
+// One step of a scrambler's shift-register PN generator with the taps in tab.
 uint8_t w_shift(int *tab) {
 	for (int j = 0; j < 16; j++) {
 		int xout = tab[158];
@@ -25,6 +26,8 @@ uint8_t w_shift(int *tab) {
 	}
 	return((tab[2] << 2) | (tab[1] << 1) | (tab[0]));
 }
+
+// Build the Walsh scrambler's PN sequence.
 void build_w_tab(void) {
 	int sreg[159];
 	memcpy(sreg, scram_b_bitshift, sizeof(int) * 159);
@@ -33,6 +36,8 @@ void build_w_tab(void) {
 		w_tab[i] = w_shift(sreg);
 	}
 }
+
+// Build the data scrambler's 511-entry sequence from the 9-bit generator.
 void build_scram_tab(void) {
 	uint16_t sreg = 1;
 
@@ -50,30 +55,40 @@ uint8_t tx_scramble_walsh(uint8_t in) {
 	w_count = (w_count + 3) % SCRAM_SEQ_N;
 	return s;
 }
+
+// Scramble one PSK symbol number: add the current scrambler value modulo 8, then advance.
 uint8_t tx_scramble_psk(uint8_t in) {
 	uint8_t s;
     s = (in + (scram_tab[s_count] & 0x7)) % 8;
 	s_count = (s_count + 3) % SCRAM_SEQ_N;
 	return s;
 }
+
+// Scramble one 16QAM symbol number: XOR with the scrambler value, then advance.
 uint8_t tx_scramble_16qam(uint8_t in) {
 	uint8_t s;
 	s = (in ^ (scram_tab[s_count] & 0x0F))&0x0F;
     s_count = (s_count + 4) % SCRAM_SEQ_N;
 	return s;
 }
+
+// Scramble one 32QAM symbol number: XOR with the scrambler value, then advance.
 uint8_t tx_scramble_32qam(uint8_t in) {
 	uint8_t s;
 	s = (in ^ (scram_tab[s_count] & 0x1F)) & 0x1F;
 	s_count = (s_count + 5) % SCRAM_SEQ_N;
 	return s;
 }
+
+// Scramble one 64QAM symbol number: XOR with the scrambler value, then advance.
 uint8_t tx_scramble_64qam(uint8_t in) {
 	uint8_t s;
     s = (in ^ (scram_tab[s_count] & 0x3F)) & 0x3F;
 	s_count = (s_count + 6) % SCRAM_SEQ_N;
 	return s;
 }
+
+// Scramble one 256QAM symbol number: XOR with the scrambler value, then advance.
 uint8_t tx_scramble_256qam(uint8_t in) {
 	uint8_t s;
 	s = (in ^ (scram_tab[s_count] & 0xFF)) & 0xFF;
@@ -84,11 +99,13 @@ uint8_t tx_scramble_256qam(uint8_t in) {
 // same 3-per-chip order the transmitter uses.
 uint8_t walsh_pn(int count) { return w_tab[count % 2048]; }
 
+// Reset both scramblers to their start-of-frame state.
 void tx_scrambler_reset(void) {
 	s_count = 0;
 	w_count = 0;
 }
 
+// Build the scrambler tables once, before the first transmission.
 void tx_scrambler_init(void) {
 	build_scram_tab();
 	build_w_tab();

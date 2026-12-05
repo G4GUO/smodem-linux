@@ -24,6 +24,7 @@ static std::vector<uint8_t> m_path;   // [step][state] = predecessor choice (0/1
 static int     m_cap;
 static int     m_hp;                  // trellis steps loaded in this block
 
+// Clear the accumulated path metrics and the trellis length (start of a block).
 static void reset(void)
 {
 	m_hp = 0;
@@ -31,11 +32,13 @@ static void reset(void)
 	m_tm.assign((size_t)m_n_states, 0.0f);
 }
 
+// Public reset for a new block.
 void viterbi_reset(void)
 {
 	reset();
 }
 
+// Load the constraint length's trellis tables and the block length, then reset the metrics.
 void viterbi_config(MConfig cfg) {
 	m_k        = (cfg.ck == CK_9) ? 9 : 7;
 	m_n_states = 1 << (m_k - 1);
@@ -54,6 +57,7 @@ void viterbi_config(MConfig cfg) {
 	reset();
 }
 
+// Enlarge the path-memory buffer when a block is longer than the current capacity.
 static void grow(void)
 {
 	int cap = m_cap > 0 ? m_cap : 1024;
@@ -64,6 +68,8 @@ static void grow(void)
 	m_cap = cap;
 }
 
+// Add one coded pair's soft metrics to the trellis: pick the better predecessor for every
+// state and record the decision; metrics are renormalised to stay bounded.
 void viterbi_load(FLT m0, FLT m1) {
 	if (m_hp >= m_cap)
 		grow();
@@ -102,6 +108,8 @@ void viterbi_load(FLT m0, FLT m1) {
 	m_hp++;
 }
 
+// Trace back the survivor whose path closes on its own start state (the tail-biting block is
+// circular) and emit the hard-decided bits.
 void viterbi_decode(void)
 {
 	if (m_hp <= 0)

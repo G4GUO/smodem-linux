@@ -21,6 +21,7 @@ static int     m_reps;
 static bool    m_valid = false;
 static std::vector<FLT> m_llr;
 
+// Whether the mode's puncturing mask keeps position pos of the repeated rate-1/2 stream.
 static int mask_bit(int pos)
 {
 	if (m_p.mask_len == 0)
@@ -31,6 +32,7 @@ static int mask_bit(int pos)
 	return (pat >> (m_p.mask_len - 1 - (j % m_p.mask_len))) & 1;
 }
 
+// Select the mode's puncturing pattern, code length and repetition factor.
 void depuncture_config(MConfig cfg) {
 	m_cfg   = cfg;
 	m_fec   = crate[cfg.bw][cfg.wn];
@@ -66,6 +68,7 @@ void depuncture_llrs(const FLT *in, int len) {
 	viterbi_decode();
 }
 
+// Deinterleave a whole block out of the array, depuncture it and decode it.
 void depuncture(void) {
 	if (!m_valid)
 		return;

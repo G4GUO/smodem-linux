@@ -12,11 +12,16 @@
 #include "tables.h"
 
 static std::vector<scmplx> g_tx;
+
+// Transmitter sample hook: collect the burst's samples for the loopback.
 static void txhook(const scmplx *s, int n) { g_tx.insert(g_tx.end(), s, s + n); }
 
 static std::vector<fcmplx> g_rx;
+
+// Receive front-end hook: collect the demodulator-rate symbol stream.
 static void rxhook(fcmplx s) { g_rx.push_back(s); }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(void)
 {
 	setbuf(stdout, NULL);

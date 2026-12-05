@@ -8,6 +8,7 @@
 #include <vector>
 #include "resample.h"
 
+// Frequency of the dominant tone in a block of real samples.
 static double tone_hz(const std::vector<float> &x, double fs)
 {
     // Phase difference between consecutive samples, averaged: the tone's frequency.
@@ -22,6 +23,7 @@ static double tone_hz(const std::vector<float> &x, double fs)
     return n ? s / n * fs / (2 * M_PI) : 0.0;
 }
 
+// Run one resampling ratio's round-trip test.
 static void test(int in_rate, int out_rate)
 {
     const int n = in_rate;                 // one second of input
@@ -55,6 +57,7 @@ static void test(int in_rate, int out_rate)
            measured, rms);
 }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(void)
 {
     test(76800, 48000);     // BW_3, the default

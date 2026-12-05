@@ -91,10 +91,14 @@ int Fft::size(int size)
 	}
 	return 0;
 }
+
+// The transform size currently configured.
 int Fft::size(void)
 {
 	return m_n;
 }
+
+// Smallest supported power-of-two transform size not below n (0 if none).
 int Fft::fit(int n) {
 	for (int i = 0; i < FFT_SIZE; i++) if (ptab[i] > n) return ptab[i];
 	return 0;
@@ -154,6 +158,8 @@ void Fft::fft(fcmplx *a)
 		}
 	}
 }
+
+// Convenience: copy a into b and transform b, leaving the input untouched.
 void Fft::fft(fcmplx *a, fcmplx *b) {
 	memcpy(b, a, sizeof(fcmplx)*m_n);
     fft(b);
@@ -182,6 +188,8 @@ void Fft::ifft(fcmplx *a)
 		a[i].im =  -a[i].im*factor;
 	}
 }
+
+// Convenience: copy a into b and inverse-transform b.
 void Fft::ifft(fcmplx *a, fcmplx *b) {
 	memcpy(b, a, sizeof(fcmplx)*m_n);
 	ifft(b);
@@ -195,6 +203,7 @@ void Fft::magnitudes(fcmplx *in, float *out, int length)
 	for (int i = 0; i < length; i++) out[i] = (float)((in[i].re*in[i].re) + (in[i].im*in[i].im));
 }
 
+// c = a * conj(b), element by element: frequency-domain correlation.
 void Fft::conjmul(fcmplx *a, fcmplx *b, fcmplx *c) {
 
 	for (int i = 0; i < m_n; i++) {
@@ -203,6 +212,7 @@ void Fft::conjmul(fcmplx *a, fcmplx *b, fcmplx *c) {
 	}
 }
 
+// Release the twiddle tables and bit-reversal lookup.
 Fft::~Fft()
 {
 	if (m_c_twiddle != NULL) delete m_c_twiddle;
@@ -210,6 +220,7 @@ Fft::~Fft()
 	if (m_br_lookup != NULL) delete m_br_lookup;
 }
 
+// Construct an unconfigured transform; call size() before use.
 Fft::Fft()
 {
 	m_c_twiddle = NULL;

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include "rx_worker.h"
 
+// Bind the worker to the block service it will decode with.
 RxWorker::RxWorker(BlockModem &modem) : m_modem(modem) {}
 
 RxWorker::~RxWorker()
@@ -10,12 +11,14 @@ RxWorker::~RxWorker()
 	stop();
 }
 
+// Start the worker thread that runs receive_block() continuously.
 void RxWorker::start()
 {
 	if (m_run.exchange(true)) return;
 	m_thread = std::thread(&RxWorker::run, this);
 }
 
+// Stop and join the worker, discarding what is queued.
 void RxWorker::stop()
 {
 	if (!m_run.exchange(false)) return;
@@ -23,12 +26,14 @@ void RxWorker::stop()
 	if (m_thread.joinable()) m_thread.join();
 }
 
+// Blocks waiting for the consumer.
 size_t RxWorker::queued()
 {
 	std::lock_guard<std::mutex> lk(m_mu);
 	return m_queue.size();
 }
 
+// Worker thread body: decode continuously and queue whole blocks, bounded by the queue cap.
 void RxWorker::run()
 {
 	while (m_run.load()) {
@@ -50,6 +55,7 @@ void RxWorker::run()
 	}
 }
 
+// Take one queued block, waiting up to the timeout; false when none arrived.
 bool RxWorker::pop(RxBlock &out, std::chrono::milliseconds timeout)
 {
 	std::unique_lock<std::mutex> lk(m_mu);

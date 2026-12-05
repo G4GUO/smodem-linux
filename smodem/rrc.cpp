@@ -20,6 +20,7 @@ static int    m_sps;
 static int    m_taps;
 static FLT    m_gain;
 
+// Design a square-root raised-cosine impulse response with the given roll-off.
 static void design_srrc(FLT *h, int ntaps, FLT rolloff, int sps)
 {
 	const int M = (ntaps - 1) / 2;
@@ -48,11 +49,13 @@ static void design_srrc(FLT *h, int ntaps, FLT rolloff, int sps)
 	for (int i = 0; i < ntaps; i++) h[i] *= s;
 }
 
+// Number of taps the transmit shaper uses at a samples-per-symbol rate.
 int rrc_shape_taps(int sps)
 {
 	return RRC_SYM_SPAN * sps + 1;
 }
 
+// Design the transmit shaper's taps for a samples-per-symbol rate.
 void rrc_design(FLT *h, int sps)
 {
 	if (sps < 1) sps = 1;
@@ -60,12 +63,14 @@ void rrc_design(FLT *h, int sps)
 	design_srrc(h, rrc_shape_taps(sps), (FLT)0.35, sps);
 }
 
+// Clear the transmit shaper's history and output buffer (start of a burst).
 void rrc_reset(void)
 {
 	for (int i = 0; i <= RRC_SYM_SPAN; i++)
 		m_fm[i].re = m_fm[i].im = 0;
 }
 
+// Select the transmit shaper for a samples-per-symbol rate.
 void rrc_set_sps(int sps)
 {
 	if (sps < 1 || sps > RRC_SPS_MAX) {
@@ -82,6 +87,7 @@ void rrc_set_sps(int sps)
 	rrc_reset();
 }
 
+// Push one sample into the transmit shaper's history.
 static void shift_in(fcmplx s)
 {
 	for (int i = 0; i < RRC_SYM_SPAN; i++)
@@ -89,6 +95,7 @@ static void shift_in(fcmplx s)
 	m_fm[RRC_SYM_SPAN] = s;
 }
 
+// Push one symbol through the shaper; the samples it completes are returned in out.
 void rrc_push(fcmplx s, fcmplx *out)
 {
 	if (m_sps == 0)
@@ -127,6 +134,7 @@ int rrc_flush(fcmplx *out, int max)
 	return n;
 }
 
+// The transmit shaper's samples per symbol.
 int rrc_sps(void)
 {
 	return m_sps;

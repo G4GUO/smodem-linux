@@ -21,6 +21,7 @@
 static std::deque<scmplx> g_q;
 static std::mutex g_mu;
 
+// Loopback source: hand up to n samples to the modem, without blocking.
 static int queue_read(scmplx *out, int n)
 {
 	std::lock_guard<std::mutex> lk(g_mu);
@@ -29,6 +30,7 @@ static int queue_read(scmplx *out, int n)
 	return got;
 }
 
+// Loopback sink: append the transmitter's samples for the receiver to read.
 static void queue_write(const scmplx *s, int n)
 {
 	std::lock_guard<std::mutex> lk(g_mu);
@@ -39,6 +41,8 @@ static void queue_write(const scmplx *s, int n)
 // with a different interleaver.  Reports bytes delivered and the bit errors in them.
 struct MismatchResult { size_t got; size_t expect; size_t bad; };
 
+// One mismatch case: a medium burst received by a service configured for another
+// interleaver; returns the bytes delivered and the bit errors in them.
 static MismatchResult mismatch_run(int rx_ilen)
 {
 	MismatchResult res{0, 0, 0};
@@ -92,6 +96,8 @@ static MismatchResult mismatch_run(int rx_ilen)
 // configuration matches none of them.  This is the "cope with anything it receives" case.
 struct MixedResult { size_t got; size_t expect; size_t bad; };
 
+// Three bursts of different modes in one stream, received by a configuration that matches
+// none of them.
 static MixedResult mixed_run(void)
 {
 	MixedResult res{0, 0, 0};
@@ -158,6 +164,7 @@ static MixedResult mixed_run(void)
 	return res;
 }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(void)
 {
 	setbuf(stdout, NULL);

@@ -20,6 +20,7 @@
 static std::deque<scmplx> g_q;
 static std::mutex g_qmu;
 
+// Loopback source: hand up to n samples to the modem, without blocking.
 static int queue_read(scmplx *out, int n)
 {
 	std::lock_guard<std::mutex> lk(g_qmu);
@@ -27,12 +28,15 @@ static int queue_read(scmplx *out, int n)
 	while (got < n && !g_q.empty()) { out[got++] = g_q.front(); g_q.pop_front(); }
 	return got;
 }
+
+// Loopback sink: append the transmitter's samples for the receiver to read.
 static void queue_write(const scmplx *s, int n)
 {
 	std::lock_guard<std::mutex> lk(g_qmu);
 	g_q.insert(g_q.end(), s, s + n);
 }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(int argc, char **argv)
 {
 	setbuf(stdout, NULL);

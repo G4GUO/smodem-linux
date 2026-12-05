@@ -5,6 +5,7 @@
 #include "mdefs.h"
 #include "control.h"
 
+// Map a bandwidth in kHz to the standard's Bw index.
 bool control_bw_from_khz(int khz, Bw &bw)
 {
 	switch (khz) {
@@ -24,11 +25,14 @@ bool control_bw_from_khz(int khz, Bw &bw)
 	}
 }
 
+// Transmit one payload with the short interleaver (the old control interface).
 bool control_tx(int bw_khz, int wn, const unsigned char *payload, int len)
 {
 	return control_tx_ilen(bw_khz, wn, I_S, payload, len);
 }
 
+// Transmit one payload at a profile: initialise the transmit chain, send a preamble and the
+// data, and flush the shaper.
 bool control_tx_ilen(int bw_khz, int wn, int ilen,
                      const unsigned char *payload, int len)
 {
@@ -58,11 +62,14 @@ bool control_tx_ilen(int bw_khz, int wn, int ilen,
 }
 
 static std::vector<unsigned char> g_rx_bits;
+
+// Decoded-bit hook used by the legacy control receive path.
 static void control_out_hook(const uint8_t *bits, int len)
 {
 	g_rx_bits.assign(bits, bits + len);
 }
 
+// Decode a capture with the offline single-burst path (the legacy control interface).
 bool control_rx(int bw_khz, const std::vector<fcmplx> &rx,
                 MConfig &parsed, std::vector<unsigned char> &bits)
 {

@@ -7,9 +7,13 @@
 static FLT m_tx_acc;
 static FLT m_tx_delta;
 
+// Set the transmit sub-carrier offset mixer for a sample rate and a frequency in Hz.
 void tx_offset(FLT sr, FLT freq) {
 	m_tx_delta =(FLT)( (2 * M_PI*freq) / sr);
 }
+
+// Rotate a block of transmit samples by the sub-carrier offset, in place; the mixer phase
+// carries across calls.
 void tx_offset(fcmplx *in, int len) {
 	fcmplx s;
 	fcmplx nco;
@@ -26,6 +30,9 @@ void tx_offset(fcmplx *in, int len) {
 	double frac = modf(m_tx_acc/(2*M_PI), &iptr);
 	m_tx_acc = (FLT)(2 * M_PI*frac);
 }
+
+// Rotate one transmit sample by the sub-carrier offset and scale it to the radio's int16
+// wire format.  Saturates rather than wraps: a pulse-shaped peak must clip, not fold.
 scmplx tx_offset(fcmplx in) {
 	scmplx s;
 	fcmplx nco;

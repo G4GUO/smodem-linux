@@ -4,8 +4,10 @@
 #include "mdefs.h"
 #include "rate_plan.h"
 
+// Greatest common divisor.
 static int gcd_i(int a, int b) { while (b) { int t = a % b; a = b; b = t; } return a > 0 ? a : 1; }
 
+// Test entry point: run the cases this file covers and print PASS or FAIL.
 int main(void)
 {
 	int failures = 0;
