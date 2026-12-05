@@ -75,7 +75,7 @@ OBJS        := $(SRCS:$(SRCDIR)/%.cpp=$(OBJDIR)/%.o) \
 DEPS        := $(OBJS:.o=.d)
 
 # --- rules -----------------------------------------------------------------
-.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest profilechangetest sensetest blocktable airtest
+.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest profilechangetest sensetest tablecheck blocktable airtest
 
 all: $(BIN)
 
@@ -237,6 +237,14 @@ $(OBJDIR)/sensetest: tests/sense_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
 
 sensetest: $(OBJDIR)/sensetest
 	@./$(OBJDIR)/sensetest
+
+# Internal consistency of the transcribed standard tables.
+$(OBJDIR)/tablecheck: tests/table_check.cpp $(OBJS_NOMAIN) | $(OBJDIR)
+	@echo "  CXX     tests/table_check.cpp"
+	$(Q)$(CC) $(CXXFLAGS) tests/table_check.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+tablecheck: $(OBJDIR)/tablecheck
+	@./$(OBJDIR)/tablecheck
 
 $(OBJDIR)/blocktable: tests/block_table.cpp $(OBJS_NOMAIN) | $(OBJDIR)
 	@echo "  CXX     tests/block_table.cpp"
