@@ -141,29 +141,58 @@ half.  The diagnostic sequence was:
    to better than about -26 dB.  A fractional delay adds 3 percentage points on top because
    the ideal fractional-delay response is an infinite sinc and the 8-tap window truncates it.
 
-**Consequence: a fractionally spaced representation is needed.**  The receiver interpolates
-to one sample per symbol before equalising (`sym_at_d`); at that point a fractional path
-delay and a fractional sampling instant are both modelled by truncated sinc taps, and the
-residue sets an EVM floor around 5 %.  QPSK tolerates that; 16/64/256QAM do not, which is
-exactly the pattern in the tables above (QPSK reaches the Moderate-channel waterfall, 64QAM
-sits at 1.9e-1 for every SNR).  Per-frame CIR tracking, which was the planned next step,
-cannot remove a bias of this size.
+**Consequence: the window was too short, not the sample spacing.**  A probe-fit diagnostic
+(`APPDRX_T2=1`, which fits the known probe at T and at T/2 over several window lengths) gives
+the direct answer on the same captures:
 
-Two further defects were found while isolating this:
+| capture | T(8) | T(16) | T/2(8) | T/2(16) |
+|---|---|---|---|---|
+| static 2-path, 4.8-symbol delay, 40 dB | 16.7 % | **0.1 %** | 11.0 % | 13.8 % |
+| static 2-path, 4.0-symbol delay, 40 dB | 16.4 % | **0.2 %** | 11.2 % | 13.9 % |
+| static 3-path 4.5 ms, 30 dB | 13.4 % | 0.8 % | 12.2 % | 10.8 % |
+
+Doubling the window *span* at one sample per symbol takes the model error to 0.1 %, while
+fractional spacing at the same span is worse.  The T-spaced model was never the problem; an
+8-tap window simply cannot represent a path whose fractional-delay response extends eight
+symbols either side.  (The earlier `APPDRX_EQL=16` collapse was the estimator rejecting that
+length: it needs `K - L + 1 >= L + 2`, so K = 32 allows at most L = 15.)
+
+Two further defects found while isolating this:
 
 - **The preamble read is fragile under a 4.5 ms spread.**  With the three-path profile and
   the second path moved to 1.667 ms, sync still locks (0.60) but `read_preamble` fails
-  outright and the burst is lost, at 30 dB, with no noise.  A 110D receiver has to read the
-  preamble under the standard's static profiles.
-- **The path at the window edge is catastrophic** (8 symbols with L = 8: 72 % EVM).  The
-  window must be chosen from the delay spread, and it must have margin beyond it.
+  outright and the burst is lost, at 30 dB, with no noise.
+- **A path at the window edge is catastrophic** (8 symbols with L = 8: 72 % EVM).
 
-## Revised next step
+## Adaptive CIR window (third pass)
 
-1. Move the equaliser to **fractionally spaced (T/2) operation**: keep two samples per symbol
-   through the equaliser and derive the CIR at that rate, so fractional delays and the
-   sampling instant are represented without sinc truncation.  This is the change that can
-   move the high-order modes off the floor; nothing upstream of it will.
-2. Make the preamble read robust to the static profiles (multi-path over 4.5 ms).
-3. Then in-frame CIR tracking and per-probe frequency tracking, which address the *fading*
-   component that remains (the growing EVM within a block).
+The window is now chosen per frame from the probe fit: `estimate_cir_adaptive()` tries lengths
+6, 8, 10, 12, 13, 14, 15 (bounded by the probe) and takes the smallest whose residual is
+within 10 % of the best, so the window follows the channel instead of a fixed guess.
+`APPDRX_EQL` still forces a length.  Results with that change:
+
+| case | before | after |
+|---|---|---|
+| three-path static 4.5 ms (WID 10, 30 dB) | 5.0e-1, every block lost | **2.2e-3, 5/30 bad** |
+| Poor 2-path, QPSK, 20-40 dB | 4/30 bad, BER 1.1e-3 | **3/30 bad, BER 1.8e-3 .. 6e-4** |
+| Poor 2-path, 64QAM, 26 dB | 28/30 bad, BER 1.9e-1 | **19/30 bad, BER 1.7e-1** |
+| Moderate 2-path, QPSK, 16 dB | 0/30 bad | 0/30 bad |
+| AWGN | 0 errors | 0 errors |
+
+Noiseless 3 kHz mode sweep: 110 pass, 0 fail.
+
+This is a clear win for the static profiles and a real but modest one on the fading channel.
+It does not lift the 64QAM floor, which stays at 1.7e-1 with 19/30 blocks bad at any SNR: the
+residual EVM there is ~25 %, and 64QAM needs about 2 %.  The remaining work is the
+*within-frame* channel variation the EVM shows growing across a block (6 % -> 16 %, 8 % -> 28
+%) — a probe-only receiver interpolates between probes two seconds apart, and a 1 Hz Doppler
+channel decorrelates in a fraction of that.
+
+## Next step
+
+1. In-frame channel adaptation from the receiver's own decisions, which is what the growing
+   EVM within a block points at.  The DFE's decision feedback is the wrong mechanism (it is
+   unusable on multipath); the useful one is a CIR update from re-encoded symbols part-way
+   through the frame, feeding the block solver.
+2. Make the preamble read robust to the static profiles (4.5 ms spread).
+3. Then the 1e-5 campaign with enough bits per point.

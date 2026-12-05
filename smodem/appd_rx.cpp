@@ -669,6 +669,108 @@ bool appd_eq_block_solve_tv(const fcmplx *y, int M, const fcmplx *hm, int L, flo
 	return true;
 }
 
+// Diagnostic: fit the known mini-probe with a channel model at `per_symbol` samples per
+// symbol (1 = the receiver's current T-spaced model, 2 = T/2) and return the residual as a
+// fraction of the local signal amplitude.  This is the model error that sets the EVM floor;
+// comparing the two shows whether fractional spacing removes it.
+static double probe_model_residual(const fcmplx *s, int len, int bestp, int bestph,
+                                   float bestd, int sym, int K, const fcmplx *pr,
+                                   int per_symbol, int taps)
+{
+	const int step = m_sps / per_symbol;
+	const int rows = per_symbol * K;
+	if (step <= 0 || taps <= 0 || taps > EQ_MAX_TAPS * 2 || rows < taps + 4) return -1.0;
+	// The first `taps` observations carry the tail of the previous data block, which is
+	// unknown; the receiver's own estimator starts at the same place.
+	const int j0 = taps - 1;
+	std::vector<fcmplx> y((size_t)rows);
+	std::vector<fcmplx> G((size_t)taps * taps, fcmplx{0, 0});
+	std::vector<fcmplx> b((size_t)taps, fcmplx{0, 0});
+	double sig = 0;
+	for (int j = 0; j < rows; j++) {
+		const int half = (j % per_symbol) * step;
+		y[(size_t)j] = interp(s, len,
+			(float)(bestp + m_sps * (sym + j / per_symbol) + bestph + half) + bestd);
+		if (j >= j0)
+			sig += (double)y[(size_t)j].re * y[(size_t)j].re +
+			       (double)y[(size_t)j].im * y[(size_t)j].im;
+	}
+	int used = 0;
+	for (int j = j0; j < rows; j++) {
+		used++;
+		for (int m = j % per_symbol; m < taps; m += per_symbol) {
+			const int k = (j - m) / per_symbol;
+			if (k < 0 || k >= K) continue;
+			const fcmplx &u = pr[k];
+			for (int n = j % per_symbol; n < taps; n += per_symbol) {
+				const int k2 = (j - n) / per_symbol;
+				if (k2 < 0 || k2 >= K) continue;
+				const fcmplx &v = pr[k2];
+				G[(size_t)m * taps + n].re += u.re * v.re + u.im * v.im;
+				G[(size_t)m * taps + n].im += u.re * v.im - u.im * v.re;
+			}
+			b[(size_t)m].re += u.re * y[(size_t)j].re + u.im * y[(size_t)j].im;
+			b[(size_t)m].im += u.re * y[(size_t)j].im - u.im * y[(size_t)j].re;
+		}
+	}
+	float tr = 0;
+	for (int m = 0; m < taps; m++) tr += G[(size_t)m * taps + m].re;
+	if (tr <= 0) return -1.0;
+	for (int m = 0; m < taps; m++) G[(size_t)m * taps + m].re += 1e-6f * tr / (float)taps;
+	if (!c_solve(G.data(), b.data(), taps)) return -1.0;
+	double e = 0;
+	for (int j = j0; j < rows; j++) {
+		fcmplx acc = {0, 0};
+		for (int m = j % per_symbol; m < taps; m += per_symbol) {
+			const int k = (j - m) / per_symbol;
+			if (k < 0 || k >= K) continue;
+			acc.re += b[(size_t)m].re * pr[k].re - b[(size_t)m].im * pr[k].im;
+			acc.im += b[(size_t)m].re * pr[k].im + b[(size_t)m].im * pr[k].re;
+		}
+		const double dr = y[(size_t)j].re - acc.re, di = y[(size_t)j].im - acc.im;
+		e += dr * dr + di * di;
+	}
+	const int dof = used - taps;
+	if (dof <= 0 || sig <= 0) return -1.0;
+	return sqrt((e / (double)dof) / sig);
+}
+
+// Pick the CIR length for this probe.  A window shorter than the channel's delay spread
+// cannot fit it at all (a 4.5 ms path at 2400 Bd is 10.8 symbols); one much longer than the
+// spread fits noise and costs decode margin.  The probe residual is the evidence, so take the
+// smallest length whose residual is within `slack` of the best one.  APPDRX_EQL still forces
+// a length when set.
+static bool estimate_cir_adaptive(const fcmplx *yp, const fcmplx *pr, int K, int &Lout,
+                                  fcmplx *eh, float *sig2)
+{
+	if (getenv("APPDRX_EQL")) return eq_est_cir(yp, pr, K, Lout, eh, sig2);
+	static const int cand[] = { 6, 8, 10, 12, 13, 14, 15 };
+	int bestL = 0;
+	double best = 0;
+	for (int c = 0; c < (int)(sizeof(cand) / sizeof(cand[0])); c++) {
+		const int L = cand[c];
+		if (L > K / 2 || L > EQ_MAX_TAPS) continue;
+		fcmplx h[EQ_MAX_TAPS];
+		float s2 = 0;
+		if (!eq_est_cir(yp, pr, K, L, h, &s2)) continue;
+		if (bestL == 0 || s2 < best) { best = s2; bestL = L; }
+	}
+	if (bestL == 0) return false;
+	// Smallest window that is nearly as good as the best one.
+	int choosed = bestL;
+	double best_ok = best * 1.10;
+	for (int c = 0; c < (int)(sizeof(cand) / sizeof(cand[0])); c++) {
+		const int L = cand[c];
+		if (L > K / 2 || L > EQ_MAX_TAPS) continue;
+		fcmplx h[EQ_MAX_TAPS];
+		float s2 = 0;
+		if (!eq_est_cir(yp, pr, K, L, h, &s2)) continue;
+		if (s2 <= best_ok) { choosed = L; break; }
+	}
+	Lout = choosed;
+	return eq_est_cir(yp, pr, K, choosed, eh, sig2);
+}
+
 // Nearest transmitted constellation point for a mode, including the scrambler
 // offset, so the decision can be fed back through the equaliser.
 static fcmplx eq_decide(const fcmplx &z, int wn, int pn)
@@ -1666,6 +1768,20 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 				if (norm > bn) { bn = norm; fd = d; }
 			}
 			if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: frame %d timing %.3f (norm %.3f)\n", f, fd, bn);
+			if (f == 0 && blk == 0 && getenv("APPDRX_T2")) {
+				const int Lc = eq_cir_len(m_bw);
+				fprintf(stderr, "appd_rx: probe fit");
+				for (int sp = 1; sp <= 2; sp++) {
+					for (int mult = 1; mult <= 2; mult++) {
+						const int taps = Lc * mult;
+						const double r = probe_model_residual(s, len, bestp, bestph, fd, sym,
+						                                      K, pr, sp, taps);
+						fprintf(stderr, "  %s(%d)=%.1f%%", sp == 1 ? "T" : "T/2",
+						        taps, 100.0 * r);
+					}
+				}
+				fprintf(stderr, "\n");
+			}
 			// The first block of a search is validated by the sync itself; every later
 			// block -- and every continuation -- rests on the probe, so a burst that
 			// ended here is recognised before any bits are emitted.
@@ -1708,7 +1824,7 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 			if (getenv("APPDRX_EQL")) eqL = atoi(getenv("APPDRX_EQL"));
 			float hthr = 2.5f;
 			if (getenv("APPDRX_EQTH")) hthr = (float)atof(getenv("APPDRX_EQTH"));
-			if (!eq_est_cir(yp, pr, K, eqL, eh, &esig2)) {
+			if (!estimate_cir_adaptive(yp, pr, K, eqL, eh, &esig2)) {
 				eqon = false;
 			} else {
 				eq_threshold_cir(eh, eqL, esig2, K - eqL + 1, hthr);
