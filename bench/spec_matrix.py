@@ -3,7 +3,7 @@ import re, subprocess, sys, os, json
 SPEC = {0:(-6,-1), 1:(-3,3), 2:(0,5), 3:(3,7), 4:(5,10), 5:(6,11), 6:(9,14),
         7:(13,19), 8:(16,23), 9:(19,27), 10:(21,31), 11:(24,None), 12:(30,None),
         13:(6,11)}
-SYMSZ = {0:1,1:1,2:1,3:1,4:1,5:1,6:2,7:3,8:4,9:5,10:6,11:6,12:8,13:2}
+SYMSZ = {0:0.0625,1:1,2:1,3:1,4:1,5:1,6:2,7:3,8:4,9:5,10:6,11:6,12:8,13:2}
 
 # Parse the 3 kHz block of iinfo from ctabs.cpp.
 src = open('smodem/ctabs.cpp').read()
@@ -43,7 +43,7 @@ def run(wn, il, ck, chan, snr, eb, eq=2, trials=10):
                     float(d['ber']), float(d['raw_ber']), line)
     return None
 
-for wn in range(14):
+for wn in ([int(os.environ['WN_ONLY'])] if os.environ.get('WN_ONLY') else range(14)):
     for il in range(4):
         if (wn, il) not in info: continue
         for ck in range(2):

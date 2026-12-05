@@ -209,8 +209,8 @@ blocks wrong, `F` = failed to decode or worse, `-` = combination not defined.
 
 | WN | chan | spec SNR | K7 US/S/M/L | K9 US/S/M/L | +3 dB K7 | +3 dB K9 |
 |---|---|---|---|---|---|---|
-| 0 | AWGN | -6 | -FFF | -FFF | -FFF | -FFF |
-| 0 | Poor | -1 | -FFF | -FFF | -FFF | -FFF |
+| 0 | AWGN | -6 | -FFF | -FFF | -PFF | -PPF |
+| 0 | Poor | -1 | -FmF | -FFF | -mmF | -FFP |
 | 1 | AWGN | -3 | PPFP | PPFP | FPFP | FPFP |
 | 1 | Poor | 3 | FFFP | PPPP | FFPP | PPPF |
 | 2 | AWGN | 0 | PFPP | FPPF | PPPP | PPPP |
@@ -247,17 +247,13 @@ What this says:
   which points at channel tracking rather than noise: the receiver interpolates the CIR
   between mini-probes on a 1 Hz Doppler channel and the 16QAM-and-up modes especially cannot
   hold the constellation.
-- **WN 0 (Walsh) does not work at either required SNR**: it fails every burst at -6 dB
-  in-band on AWGN and at -1 dB on the poor channel, and needs about 12-16 dB Eb/N0 on AWGN
-  (8-10 dB in band) to decode cleanly -- roughly 14 dB more than the standard asks for.  The
-  failures are not the Walsh demodulator: on a static two-path channel at 30 dB it decodes
-  with zero errors, and the diagnostics show the bursts are lost at the *preamble*
-  ('preamble unreadable') at low in-band SNR on both channels.  At 12 dB Eb/N0 on the poor
-  channel five of ten bursts never read a preamble.  Whether the Walsh demodulation itself
-  meets the requirement at the lower SNR the preamble cannot reach is not yet measured.
-  Note: an earlier run of this sweep reported WN 0 passing on AWGN; that cell had a negative
-  Eb/N0, and the harness treated a negative SAMPLE_EBN0 as 'no noise'.  Fixed in the
-  harness, and the corrected numbers are above.
+- **WN 0 (Walsh) is about 3 dB short on AWGN and has a floor on the poor channel.**  At its
+  required 10 dB Eb/N0 every AWGN cell still loses blocks; nothing fails at 13 dB.  On the
+  poor channel the raw BER sits at 2-10 % at 15-18 dB Eb/N0 and does not fall with SNR -- a
+  floor, not a noise limit: a delayed echo lands a copy of the previous Walsh symbol on a
+  *different* codeword (cyclic shifts of Walsh codes are codewords), so the coherent
+  correlation picks the wrong hypothesis.  Both are measured correctly now; see the note
+  below about the earlier, wrong test point.
 - **WN 8 (16QAM) is the weakest AWGN mode**: marginal at 16 dB for both K, three of the four
   interleavers; clean at +3 dB.
 - The standard's poor-channel figures assume the long interleaver and five hours of

@@ -872,6 +872,137 @@ static void demod_soft(const fcmplx &z, int wn, int pn, std::vector<FLT> &llr)
 	for (int j = 0; j < nbits; j++)
 		llr.push_back(d0[j] - d1[j]);
 }
+// Decode the whole single-super-frame preamble as one coherent matched filter.  The Fixed
+// section is known, the Count is one of 32 codewords and the WID one of the format codewords
+// the standard defines, each with its parity.  Correlating every section and summing before
+// the decision uses all ten blocks at one carrier phase (25 dB of gain at 3 kHz) instead of
+// deciding each 32-symbol block on its own (15 dB).  That is what recovers the low-rate
+// waveforms at the in-band SNRs their requirements sit at.
+static bool ml_read_preamble_joint(const fcmplx *sym, int nsym, float w_cfo,
+                                   MConfig &cfg, int &count)
+{
+	const int L = m_L;
+	if (nsym < 10 * L) return false;
+	// The carrier offset is known from the Fixed and Count blocks by the time this runs, so
+	// remove it as a ramp: without it a sum over the whole preamble cancels itself, which is
+	// exactly what a 320-symbol coherent detector cannot tolerate and 32-symbol sections can.
+	const fcmplx step = {cosf(-w_cfo), sinf(-w_cfo)};
+
+	// Per-block, per-di-bit coherent correlation over that section's L symbols.
+	fcmplx corr[9][4];
+	for (int k = 0; k < 9; k++) {
+		const uint8_t *pn = (k < 4) ? cntPN : widPN;
+		const int pn0 = (k < 4 ? k : k - 4) * L;
+		for (int d = 0; d < 4; d++) {
+			fcmplx a = {0, 0};
+			for (int i = 0; i < L; i++) {
+				const int e = (dibit_walsh[d][i % 4] + pn[(pn0 + i) % 256]) % 8;
+				const fcmplx &s = symbol_map_8psk[e];
+				const fcmplx &raw = sym[L + k * L + i];
+				// r = raw rotated by -w_cfo * (its symbol index).
+				const int idx = L + k * L + i;
+				const fcmplx rw = {cosf(-w_cfo * (float)idx), sinf(-w_cfo * (float)idx)};
+				const fcmplx r = {raw.re * rw.re - raw.im * rw.im, raw.re * rw.im + raw.im * rw.re};
+				a.re += r.re * s.re + r.im * s.im;
+				a.im += r.im * s.re - r.re * s.im;
+			}
+			corr[k][d] = a;
+		}
+	}
+	// The known Fixed section.
+	fcmplx A = {0, 0};
+	for (int i = 0; i < L; i++) {
+		const int e = (dibit_walsh[3][i % 4] + fixedPN[i % 256]) % 8;
+		const fcmplx &s = symbol_map_8psk[e];
+		const fcmplx rw = {cosf(-w_cfo * (float)i), sinf(-w_cfo * (float)i)};
+		const fcmplx r = {sym[i].re * rw.re - sym[i].im * rw.im, sym[i].re * rw.im + sym[i].im * rw.re};
+		A.re += r.re * s.re + r.im * s.im;
+		A.im += r.im * s.re - r.re * s.im;
+	}
+
+	// Count codewords: 32 counts, five information bits and three parity bits (Table D-XIX).
+	fcmplx B[32];
+	for (int c = 0; c < 32; c++) {
+		uint8_t b[8], w[4];
+		b[0] = c & 1; b[1] = (c >> 1) & 1; b[2] = (c >> 2) & 1;
+		b[3] = (c >> 3) & 1; b[4] = (c >> 4) & 1;
+		b[5] = b[0] ^ b[1] ^ b[2];
+		b[6] = b[2] ^ b[3] ^ b[4];
+		b[7] = b[1] ^ b[2] ^ b[3];
+		w[3] = (uint8_t)((b[7] << 1) | b[6]);
+		w[2] = (uint8_t)((b[5] << 1) | b[4]);
+		w[1] = (uint8_t)((b[3] << 1) | b[2]);
+		w[0] = (uint8_t)((b[1] << 1) | b[0]);
+		fcmplx acc = {0, 0};
+		for (int k = 0; k < 4; k++) { acc.re += corr[k][w[k]].re; acc.im += corr[k][w[k]].im; }
+		B[c] = acc;
+	}
+
+	// Format codewords: every combination this bandwidth defines (Table D-XV..D-XVII).
+	// Start from the caller's config so fields this section does not carry are preserved.
+	float bestm = -1.0f;
+	MConfig bc = cfg;
+	int bcount = 0;
+	for (int wn = 0; wn < 14; wn++) {
+		for (int il = 0; il < 4; il++) {
+			if (iinfo[m_bw][wn][il].n_bits <= 0) continue;
+			if (wn == WN_0 && il == I_US) continue;
+			for (int ck = 0; ck < 2; ck++) {
+				uint8_t d[10], w[5];
+				d[9] = wmap[wn][0] >> 1; d[8] = wmap[wn][0] & 1;
+				d[7] = wmap[wn][1] >> 1; d[6] = wmap[wn][1] & 1;
+				d[5] = imap[il] >> 1; d[4] = imap[il] & 1;
+				d[3] = kmap[ck];
+				d[2] = d[9] ^ d[8] ^ d[7];
+				d[1] = d[7] ^ d[6] ^ d[5];
+				d[0] = d[5] ^ d[4] ^ d[3];
+				w[0] = (uint8_t)((d[9] << 1) | d[8]);
+				w[1] = (uint8_t)((d[7] << 1) | d[6]);
+				w[2] = (uint8_t)((d[5] << 1) | d[4]);
+				w[3] = (uint8_t)((d[3] << 1) | d[2]);
+				w[4] = (uint8_t)((d[1] << 1) | d[0]);
+				fcmplx C = {0, 0};
+				for (int k = 0; k < 5; k++) {
+					C.re += corr[4 + k][w[k]].re;
+					C.im += corr[4 + k][w[k]].im;
+				}
+				for (int c = 0; c < 32; c++) {
+					const float tr = A.re + B[c].re + C.re;
+					const float ti = A.im + B[c].im + C.im;
+					const float m = tr * tr + ti * ti;
+					if (m > bestm) {
+						bestm = m;
+						bc.wn = (Wn)wn; bc.ilen = (Ilen)il; bc.ck = (Ck)ck;
+						bcount = c;
+					}
+				}
+			}
+		}
+	}
+	if (bestm < 0) return false;
+	// Confidence: the preamble's own energy sets the scale, so this is the normalised
+	// correlation over all ten blocks -- a cosine between the received preamble and the
+	// predicted one.  Noise alone reaches about 0.25 with this many candidates (the
+	// maximum of 3,584 random correlations over 320 symbols); a real burst at the
+	// low-rate requirements is above 0.4.
+	double etot = 0;
+	for (int i = 0; i < 10 * L; i++)
+		etot += (double)sym[i].re * sym[i].re + (double)sym[i].im * sym[i].im;
+	const double norm = etot > 0 ? sqrt((double)bestm / (etot * (double)(10 * L))) : 0.0;
+	if (norm < 0.30) {
+		if (getenv("APPDRX_DEBUG"))
+			fprintf(stderr, "appd_rx: joint preamble rejected (norm %.2f)\n", norm);
+		return false;
+	}
+	cfg = bc;
+	cfg.bw = (Bw)m_bw;
+	count = bcount;
+	if (getenv("APPDRX_DEBUG"))
+		fprintf(stderr, "appd_rx: joint preamble count=%d wn=%d ilen=%d ck=%d norm=%.2f\n",
+		        bcount, cfg.wn, cfg.ilen, cfg.ck, norm);
+	return true;
+}
+
 // Decode the single-super-frame preamble by detecting its blocks *through* the channel
 // instead of slicing each symbol.  The Fixed section is the same di-bit-3 PN sequence for
 // every format, so it gives a channel estimate even before the mode is known; the Count and
@@ -1541,8 +1672,11 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 		// Detect the sections through a channel estimate from the known Fixed section; the
 		// plain per-symbol reader is the fallback, and APPDRX_PRE_ML=0 forces it for
 		// comparison.
+		const bool pre_joint = !(getenv("APPDRX_PRE_JOINT") && atoi(getenv("APPDRX_PRE_JOINT")) == 0);
 		const bool pre_ml = !(getenv("APPDRX_PRE_ML") && atoi(getenv("APPDRX_PRE_ML")) == 0);
-		bool pre_ok = pre_ml && ml_read_preamble(pre.data(), pre_syms, ref.data(), cfg, count);
+		bool pre_ok = pre_joint && ml_read_preamble_joint(pre.data(), pre_syms, w_est, cfg, count);
+		if (!pre_ok && pre_ml)
+			pre_ok = ml_read_preamble(pre.data(), pre_syms, ref.data(), cfg, count);
 		if (!pre_ok) pre_ok = read_preamble(pre.data(), pre_syms, cfg, count);
 		if (!pre_ok) {
 			if (getenv("APPDRX_DEBUG")) fprintf(stderr, "appd_rx: preamble unreadable\n");
