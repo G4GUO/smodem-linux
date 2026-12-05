@@ -454,9 +454,15 @@ static bool run(int bw, int wn, int ilen, int ck, bool verbose)
 			double rms = g_rx2.empty() ? 0.0 : sqrt(pw / (double)g_rx2.size());
 			sigma = rms / sqrt(2.0 * EsN0);
 		}
-		if (getenv("BER_DEBUG"))
-			printf("noise db=%.2f R=%.4f m=%.1f EsN0=%.4f Esym=%.3f G=%.3f sigma=%.4f rx2=%zu\n",
-			       g_ebn0_db, R, m, EsN0, Esym, G, sigma, g_rx2.size());
+		if (getenv("BER_DEBUG")) {
+			double pw = 0;
+			for (const fcmplx &q : g_rx2) pw += (double)q.re * q.re + (double)q.im * q.im;
+			const double rms = g_rx2.empty() ? 0.0 : sqrt(pw / (double)g_rx2.size());
+			printf("noise db=%.2f R=%.4f m=%.1f EsN0=%.4f Esym=%.3f G=%.3f sigma=%.4f "
+			       "rx2=%zu rms=%.1f rms/sigma=%.1f\n",
+			       g_ebn0_db, R, m, EsN0, Esym, G, sigma, g_rx2.size(), rms,
+			       sigma > 0 ? rms / sigma : 0.0);
+		}
 		for (fcmplx &s : g_rx2) {
 			s.re += (float)(gauss() * sigma);
 			s.im += (float)(gauss() * sigma);

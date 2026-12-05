@@ -1545,13 +1545,18 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 			if (s2 < best_s2) best_s2 = s2;
 		}
 		// A shift only matters when the sync position cannot fit the response at all
-		// (residual well above the noise) and some other offset fits well.
+		// (residual well above the noise) and some other offset fits well.  The residual
+		// at the sync position must be *clearly* worse than the best fit before the grid
+		// moves: fitting L free taps to noise always improves a little at some other
+		// offset, and shifting a flat channel by a symbol destroys the decode.  Noise
+		// makes that ratio about 1-2; a leading path left at a negative lag makes it many.
 		if (e0 > 0 && best_s2 < 0.25f * e0) {
-			const float thr = best_s2 + 1e-4f * e0;
+			const float floor_s2 = best_s2 + 1e-6f * e0;
+			const float shift_thr = 1.5f * floor_s2;
 			int k_align = 0;
-			if (s2v[0] > thr) {
+			if (s2v[0] > 4.0f * floor_s2) {
 				for (int k = 2; k <= maxoff; k++)
-					if (s2v[(size_t)k] <= thr) { k_align = k; break; }
+					if (s2v[(size_t)k] <= shift_thr) { k_align = k; break; }
 			}
 			if (getenv("APPDRX_DEBUG2"))
 				fprintf(stderr, "  align: s2(0)=%.4g best=%.4g k=%d\n", s2v[0], best_s2, k_align);
