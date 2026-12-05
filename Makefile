@@ -75,7 +75,7 @@ OBJS        := $(SRCS:$(SRCDIR)/%.cpp=$(OBJDIR)/%.o) \
 DEPS        := $(OBJS:.o=.d)
 
 # --- rules -----------------------------------------------------------------
-.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest profilechangetest blocktable airtest
+.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest profilechangetest sensetest blocktable airtest
 
 all: $(BIN)
 
@@ -229,6 +229,14 @@ $(OBJDIR)/profilechangetest: tests/profile_change_test.cpp $(OBJS_NOMAIN) | $(OB
 
 profilechangetest: $(OBJDIR)/profilechangetest
 	@SMODEM_NO_READER=1 ./$(OBJDIR)/profilechangetest
+
+# The phase-coherence detector on its own: synthetic 8PSK, noise and the F.1487 Poor channel.
+$(OBJDIR)/sensetest: tests/sense_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
+	@echo "  CXX     tests/sense_test.cpp"
+	$(Q)$(CC) $(CXXFLAGS) tests/sense_test.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+sensetest: $(OBJDIR)/sensetest
+	@./$(OBJDIR)/sensetest
 
 $(OBJDIR)/blocktable: tests/block_table.cpp $(OBJS_NOMAIN) | $(OBJDIR)
 	@echo "  CXX     tests/block_table.cpp"
