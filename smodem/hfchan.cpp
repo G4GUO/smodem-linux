@@ -1,3 +1,7 @@
+// SIMULATION SUPPORT -- not used by the receiver or the transmitter.
+//
+// The ITU-R F.1487 / MIL-STD-188-110D channel simulator (Watterson two-path and the Table
+// D-LXV static profiles) used by the tests.  See LEGACY.md.
 // hfchan.cpp : HF channel simulator for receiver testing.  See hfchan.h.
 //
 // Two-path Watterson model: each path is an independent complex Gaussian process with a

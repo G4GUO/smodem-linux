@@ -1,3 +1,7 @@
+// LEGACY -- not on the shipped receive path.
+//
+// A short magnitude equaliser that inverted the halfband/RRC cascade for the legacy
+// equaliser.  Nothing calls it.  See LEGACY.md.
 // hb_eq.cpp : equaliser for the transmit+receive halfband cascade.
 //
 // The cascade's response is measured by simulating the same interpolator and

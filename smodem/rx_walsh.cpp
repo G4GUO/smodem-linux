@@ -158,6 +158,7 @@ uint8_t parse_fixed_section(fcmplx *in, int len) {
 }
 
 // De-scramble the Count section with the count PN sequence and decode its Walsh symbol.
+// LEGACY: used only by the legacy stage A chain (rx_stage_a.cpp).
 uint8_t parse_count_section(fcmplx *in, int len) {
 	uint8_t db;
 	// Descramble

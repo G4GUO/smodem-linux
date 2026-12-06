@@ -1,3 +1,8 @@
+// LEGACY -- not on the shipped receive path.
+//
+// The original per-sample demodulators for the symbol-at-a-time receiver (Walsh, BPSK, QPSK,
+// QAM).  Superseded by the block demodulation in appd_rx.cpp.  Nothing calls this file.
+// Kept for reference; see LEGACY.md.
 #include "stdafx.h"
 #define _USE_MATH_DEFINES
 #include <math.h>

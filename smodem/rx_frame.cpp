@@ -1,3 +1,8 @@
+// LEGACY -- not on the shipped receive path.
+//
+// The original frame-level processing: probe evaluation, frame adjustment, preamble and
+// per-sample frame entry.  Driven by the stage A state machine in rx_stage_a.cpp.  The
+// shipped receiver does all of this in appd_rx.cpp.  See LEGACY.md.
 #include "stdafx.h"
 #define _USE_MATH_DEFINES
 #include <math.h>

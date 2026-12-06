@@ -1,3 +1,8 @@
+// LEGACY API -- the single-instance, global-state modem interface.
+//
+// modem_transmit(), modem_receive() and the configuration getters that the waveform builders
+// read.  The streaming service uses Modem/BlockModem in block/.  This file is still in use:
+// the CLI's transmit helper and several tests drive it.  See LEGACY.md.
 #include "stdafx.h"
 #include <stdint.h>
 #include <stdio.h>

@@ -1,3 +1,9 @@
+// LEGACY -- not on the shipped receive path.
+//
+// The original transversal equaliser: channel autocorrelation, Levinson-Durbin predictor and
+// a sample-at-a-time DFE.  Superseded by the probe-aided block MMSE solver in appd_rx.cpp,
+// which factorises its banded normal matrix with LDL^H and tracks a time-varying CIR.
+// Nothing calls this file, including its Levinson-Durbin recursion.  See LEGACY.md.
 #include "stdafx.h"
 #include "mdefs.h"
 #include "tables.h"

@@ -1,3 +1,9 @@
+// LEGACY -- the original sample-at-a-time receive state machine.
+//
+// Hunting, preamble, Count/WID and frame states, fed one symbol at a time.  The shipped
+// service installs rx_stage2_hook(), which receives the front end's samples instead; this
+// machine only runs when no hook is installed (the legacy modem_receive() API).  See
+// LEGACY.md.
 #include "stdafx.h"
 #define _USE_MATH_DEFINES
 #include <math.h>

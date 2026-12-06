@@ -1,3 +1,7 @@
+// LEGACY -- not on the shipped receive path.
+//
+// The original channel simulator (fading, noise, multipath) used by the legacy receive tests.
+// The tests now use hfchan.cpp.  Nothing calls this file.  See LEGACY.md.
 #include "stdafx.h"
 #define _USE_MATH_DEFINES
 #include <math.h>

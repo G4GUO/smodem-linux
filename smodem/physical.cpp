@@ -1,3 +1,8 @@
+// LEGACY INTERFACE -- the original physical-layer setters.
+//
+// Symbol rate, sub-carrier offset and RF frequency.  Still called by transmit.cpp, which is
+// why it stays; the shipped receiver takes these from the rate plan and the mode instead.
+// See LEGACY.md.
 #include "stdafx.h"
 #include <stdint.h>
 #include <stdio.h>

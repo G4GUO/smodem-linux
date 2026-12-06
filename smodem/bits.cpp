@@ -1,3 +1,7 @@
+// LEGACY -- not on the shipped receive path.
+//
+// Octet/bit packers from the original interface.  The shipped paths pack bits inline.
+// Nothing calls these.  See LEGACY.md.
 #include "stdafx.h"
 #include <stdint.h>
 

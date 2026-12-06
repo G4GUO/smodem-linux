@@ -1,3 +1,7 @@
+// SIMULATION SUPPORT -- not used by the receiver or the transmitter.
+//
+// A radix-2 complex FFT used only by the channel simulator (hfchan.cpp) in the tests.
+// See LEGACY.md.
 #include "stdafx.h"
 #define _USE_MATH_DEFINES
 #include <math.h>
