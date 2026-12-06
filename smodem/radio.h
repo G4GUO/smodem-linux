@@ -26,6 +26,7 @@
 // Configuration comes from the environment, so the binary needs no rebuild to be
 // pointed at the other board:
 //
+//     SMODEM_RADIO_MODEL  radioberry | hermeslite2   default radioberry
 //     SMODEM_RADIO_IP     board address        default 10.168.1.33
 //     SMODEM_RADIO_PORT   daemon UDP port      default 1024 (see radioberry.h)
 //     SMODEM_TX_PORT      tx board port        default SMODEM_RADIO_PORT

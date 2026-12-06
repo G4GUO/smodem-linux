@@ -10,6 +10,7 @@
 //
 //   SMODEM_TX_IP=10.168.1.33   transmit board
 //   SMODEM_RX_IP=10.168.1.23   receive board (defaults to the tx board, i.e. one radio)
+//   SMODEM_RADIO_MODEL=radioberry|hermeslite2   board profile (default radioberry)
 //   SMODEM_RADIO_PORT=1024     daemon UDP port, both boards
 //   SMODEM_TX_PORT, SMODEM_RX_PORT   per-board overrides
 //   SMODEM_RADIO_RATE=48000    ADC rate: 48000, 96000, 192000 or 384000
@@ -52,10 +53,11 @@ int main()
 	printf("built without the radio: rebuild with RADIO=1 (or without -DSMODEM_NO_RADIO)\n");
 	return 2;
 #else
+	const char *model = env_or("SMODEM_RADIO_MODEL", "radioberry");
 	const char *tx_ip = env_or("SMODEM_TX_IP", env_or("SMODEM_RADIO_IP", "10.168.1.33"));
 	const char *rx_ip = env_or("SMODEM_RX_IP", env_or("SMODEM_RADIO_IP", tx_ip));
 	const int port = atoi(env_or("SMODEM_RADIO_PORT", "0"));   // 0: the library default
-	printf("radio: tx %s:%d, rx %s:%d, rate %s Hz, dial %s Hz\n", tx_ip,
+	printf("radio: %s, tx %s:%d, rx %s:%d, rate %s Hz, dial %s Hz\n", model, tx_ip,
 	       port ? port : RB_DEFAULT_PORT, rx_ip, port ? port : RB_DEFAULT_PORT,
 	       env_or("SMODEM_RADIO_RATE", "48000"), env_or("SMODEM_RADIO_FREQ", "14000000"));
 

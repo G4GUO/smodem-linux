@@ -84,6 +84,7 @@ The full, compile-checked source is `examples/loopback_demo.cpp` and is reproduc
 | custom sample I/O (`set_io`) | yes | both headers | loopback in the tests; a non-Radioberry radio is possible |
 | Radioberry control (PTT, drive, gain, ADC rate, UDP port) | yes | `smodem/radio.cpp`, `radioberry/` | only in `RADIO=1` builds |
 | radio integration example | yes | `examples/radio_demo.cpp` | `make RADIO=1 demo-radio`, needs two boards |
+| Hermes-Lite 2 | profile only | `SMODEM_RADIO_MODEL=hermeslite2` | same Protocol 1 path; field ranges and defaults differ; not tested on HL2 hardware |
 | CLI commands (`tx`, `rx`, `txrx`, `soak`, `txloop`, `freq`, `drive`, `gain`) | yes | `smodem/smodem.cpp` | bench/bring-up |
 | `smodemd` UNIX socket protocol | **no** | `MODEM-DLL-SOCKET-SPEC.md` | design only; there is no daemon, no socket code, and no client |
 
@@ -327,6 +328,7 @@ if (blk) use(blk->bytes, blk->profile);
 | variable | default | effect |
 |---|---|---|
 | `SMODEM_TX_IP`, `SMODEM_RX_IP`, `SMODEM_RADIO_IP` | `10.168.1.33`, `10.168.1.23` | Radioberry boards (radio build only) |
+| `SMODEM_RADIO_MODEL` | `radioberry` | `radioberry` or `hermeslite2`: selects the drive/gain limits and defaults |
 | `SMODEM_RADIO_PORT` | `1024` | Radioberry daemon UDP port, both boards |
 | `SMODEM_TX_PORT`, `SMODEM_RX_PORT` | `SMODEM_RADIO_PORT` | per-board UDP port overrides |
 | `SMODEM_RADIO_FREQ` | `14e6` | dial frequency, Hz |
@@ -408,6 +410,44 @@ clip count — useful for setting the drive so peaks sit a few dB below full sca
 whatever the rate word says, so waveforms **wider than 24 kHz can be received but not
 transmitted** on this daemon (see `smodem/radio.h`).  Use a 96/192/384 kSa/s rate for receive
 and keep the transmit bandwidth at 24 kHz or less.
+
+#### Other Hermes-class radios: the Hermes-Lite 2
+
+**Yes, it speaks the same protocol.**  The Hermes-Lite 2 and the Radioberry are both Hermes-class
+boards using **HPSDR Protocol 1**: identical discovery reply (board id `0x06`), identical
+1032-byte datagram layout, the same four sample rates, and the same standard registers for rate
+(`0x00`), NCO (`0x01`/`0x02`), PTT (the C0 bit), drive (`0x09`) and gain (`0x0a`).  The signal
+path in this tree is therefore board-agnostic.
+
+What the option changes, `SMODEM_RADIO_MODEL=hermeslite2`:
+
+- **Drive and gain limits.**  On the Radioberry these are 8-bit words the daemon accepts whole
+  (bench values `0x40` and `0x60`).  On the HL2 the top byte of `0x09` is its TX attenuation
+  and `0x0a` its LNA/step attenuator, `0..31`, so the same numbers would be out of range.  The
+  profile sets ranges `0..63` and `0..31` with defaults 32 and 16, and clamps an out-of-range
+  `SMODEM_RADIO_DRIVE`/`SMODEM_RADIO_GAIN` with a warning instead of writing it.
+- Nothing else.  Rate, frequency, PTT, key-up and the sample format are unchanged.
+
+What it does **not** do, because Protocol 1 does not standardise it:
+
+- **Band filters.**  The HL2's bandpass filter board (and any Alex-style switching) is
+  controlled by I2C/extra registers that this library does not write; it writes only the
+  standard `0x08` receive low-pass.  Select the band filter with whichever software normally
+  drives your HL2, or expect reduced performance/overload outside the default band.
+- **PA enable and per-band drive.**  The HL2's PA and its per-band levels are the host's
+  business; set `SMODEM_RADIO_DRIVE` per band, and use the `SMODEM_DEBUG` peak/clip report to
+  keep peaks a few dB below full scale.
+- **Auto-detection.**  Both boards identify as `0x06`, so the model must be chosen explicitly.
+
+**Status.**  No HL2 hardware was available here, so the profile is *not* tested on an HL2.  It
+was exercised on the bench Radioberrys: the HL2 profile's register values are accepted and a
+block decodes (with `SMODEM_RADIO_GAIN=31 SMODEM_RADIO_DRIVE=63`).  That shows the code path is
+sound; it does not show the HL2 is calibrated.  First things to check on an HL2 are the
+discovery reply (`make RADIO=1 demo-radio` prints it), an RX gain sweep, the TX drive/peak, and
+the band filter.
+
+The transmit limit in `R-20` applies to the HL2 as well: Protocol 1's transmit DUC plays at
+48 kSa/s, so transmit bandwidths are limited to 24 kHz there too.
 
 ### 4.16 The complete example
 

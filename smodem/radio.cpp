@@ -69,6 +69,25 @@ static double env_double(const char *name, double dflt)
 
 static std::atomic<int> m_rx_cancel{0};
 
+// Which Hermes-class board this is.  HPSDR Protocol 1 is the same on all of them -- same
+// discovery reply (board id 0x06), same datagram layout, same rate/PTT/NCO registers -- so
+// the signal path is board-agnostic.  What differs is the meaning and range of the drive and
+// gain words, and control that Protocol 1 does not standardise (the Hermes-Lite 2's band
+// filter board and PA).  The model therefore only sets the field limits and defaults; the
+// board cannot be auto-detected, because both identify themselves as Hermes.
+enum RadioModel { MODEL_RADIOBERRY = 0, MODEL_HERMESLITE2 = 1 };
+static RadioModel m_model = MODEL_RADIOBERRY;
+
+static RadioModel model_from_env(void)
+{
+    const char *v = getenv("SMODEM_RADIO_MODEL");
+    if (!v || !*v) return MODEL_RADIOBERRY;
+    if (!strcasecmp(v, "hermeslite2") || !strcasecmp(v, "hermes-lite-2") ||
+        !strcasecmp(v, "hl2") || !strcasecmp(v, "hermes_lite_2"))
+        return MODEL_HERMESLITE2;
+    return MODEL_RADIOBERRY;
+}
+
 // Ask a blocking receive to return.  The sample loop checks this flag, which is how
 // Modem::stop_receive() breaks out of a wait.
 void radioberry_cancel_receive(int on)
@@ -84,8 +103,29 @@ static void configure_ctx(rb *r, int tx_role)
     rb_set_blocking(r, 1);
     if (tx_role)
         rb_set_ptt_hold(r, 1);            // streaming: PTT stays up between blocks
-    rb_set_tx_drive(r, env_int("SMODEM_RADIO_DRIVE", 0x40));
-    rb_set_rx_gain(r,  env_int("SMODEM_RADIO_GAIN",  0x60));
+    // Drive and gain are the two fields whose meaning is board-specific.  On the Radioberry
+    // they are 8-bit words the daemon accepts whole (0x40 and 0x60 are the bench values).  On
+    // the Hermes-Lite 2 the top byte of register 0x09 is its TX attenuation and register 0x0a
+    // is its LNA/step attenuator, 0..31, so the same numbers would be out of range.
+    const int is_hl2 = (m_model == MODEL_HERMESLITE2);
+    int drive = env_int("SMODEM_RADIO_DRIVE", is_hl2 ? 32 : 0x40);
+    int gain  = env_int("SMODEM_RADIO_GAIN",  is_hl2 ? 16 : 0x60);
+    const int drive_max = is_hl2 ? 63 : 255;
+    const int gain_max  = is_hl2 ? 31 : 255;
+    if (drive < 0) drive = 0;
+    if (gain < 0) gain = 0;
+    if (drive > drive_max) {
+        fprintf(stderr, "radio: drive %d is outside the %s range 0..%d, clamped\n",
+                drive, is_hl2 ? "Hermes-Lite 2" : "Radioberry", drive_max);
+        drive = drive_max;
+    }
+    if (gain > gain_max) {
+        fprintf(stderr, "radio: gain %d is outside the %s range 0..%d, clamped\n",
+                gain, is_hl2 ? "Hermes-Lite 2" : "Radioberry", gain_max);
+        gain = gain_max;
+    }
+    rb_set_tx_drive(r, drive);
+    rb_set_rx_gain(r,  gain);
     rb_set_frequency(r, (int64_t)env_double("SMODEM_RADIO_FREQ", 14e6));
 }
 
@@ -93,6 +133,7 @@ static void configure_ctx(rb *r, int tx_role)
 // SMODEM_RADIO_IP, or the bench defaults) and apply the settings.  <0 on failure.
 int radioberry_open(void)
 {
+    m_model = model_from_env();
     // Two boards are supported: one transmits and one receives.  SMODEM_TX_IP and
     // SMODEM_RX_IP name them; SMODEM_RADIO_IP sets both, and with neither set the
     // bench defaults below are used.
