@@ -103,12 +103,24 @@ int radioberry_open(void)
     if (!rx_ip || !*rx_ip) rx_ip = (ip_env && *ip_env) ? ip_env : tx_ip;
     m_same_board = strcmp(tx_ip, rx_ip) == 0;
 
+    // The daemon's UDP port.  SMODEM_RADIO_PORT sets both boards; SMODEM_TX_PORT and
+    // SMODEM_RX_PORT override one each.  0 (the default) means the library's
+    // RB_DEFAULT_PORT, 1024, which is what the Radioberry gateware listens on.
+    const char *port_env    = getenv("SMODEM_RADIO_PORT");
+    const char *tx_port_env = getenv("SMODEM_TX_PORT");
+    const char *rx_port_env = getenv("SMODEM_RX_PORT");
+    int base_port = (port_env && *port_env) ? atoi(port_env) : 0;
+    int tx_port = (tx_port_env && *tx_port_env) ? atoi(tx_port_env) : base_port;
+    int rx_port = (rx_port_env && *rx_port_env) ? atoi(rx_port_env) : base_port;
+    if (tx_port < 0 || tx_port > 65535) tx_port = 0;
+    if (rx_port < 0 || rx_port > 65535) rx_port = 0;
+
     m_radio_rate = env_int("SMODEM_RADIO_RATE", 48000);
     m_level      = env_double("SMODEM_RADIO_LEVEL", 1.0);
     m_keyup_ms   = env_int("SMODEM_RADIO_KEYUP", 600);
 
     memset(&m_rb_tx, 0, sizeof(m_rb_tx));
-    int rc = rb_open(&m_rb_tx, tx_ip, 0);
+    int rc = rb_open(&m_rb_tx, tx_ip, (uint16_t)tx_port);
     if (rc < 0) {
         set_err("rb_open(tx)", rc);
         return rc;
@@ -118,7 +130,7 @@ int radioberry_open(void)
 
     if (!m_same_board) {
         memset(&m_rb_rx, 0, sizeof(m_rb_rx));
-        rc = rb_open(&m_rb_rx, rx_ip, 0);
+        rc = rb_open(&m_rb_rx, rx_ip, (uint16_t)rx_port);
         if (rc < 0) {
             set_err("rb_open(rx)", rc);
             rb_close(&m_rb_tx);
@@ -138,12 +150,13 @@ int radioberry_open(void)
     radioberry_set_tx_rate(m_tx_rate);
     radioberry_set_rx_rate(m_rx_rate);
 
+    if (getenv("SMODEM_DEBUG"))
     fprintf(stderr, "radioberry: tx %s%s, %.6f MHz, radio %d Hz, tx %d Hz, rx %d Hz,"
                     " drive 0x%02X, gain 0x%02X\n",
             tx_ip, m_same_board ? "" : " / rx ",
             env_double("SMODEM_RADIO_FREQ", 14e6) / 1e6, m_radio_rate, m_tx_rate, m_rx_rate,
             m_rb_tx.tx_drive, m_rb_tx.rx_gain);
-    if (!m_same_board)
+    if (!m_same_board && getenv("SMODEM_DEBUG"))
         fprintf(stderr, "radioberry: transmitting on %s, receiving on %s\n", tx_ip, rx_ip);
     return 0;
 }
@@ -340,6 +353,7 @@ int radioberry_transmit_samples(scmplx *s, int len)
     if (m_tx_dump)
         fwrite(m_tx_in.data(), sizeof(short), (size_t)len * 2, m_tx_dump);
     if (m_tx_seen >= 48000) {
+        if (getenv("SMODEM_DEBUG"))
         fprintf(stderr, "tx: %lld samples, peak %.0f of 32767 (%.1f dBFS), %lld clipped\n",
                 m_tx_seen, m_tx_peak, 20.0 * log10(m_tx_peak / 32768.0 + 1e-12), m_tx_clip);
         m_tx_seen = 0;

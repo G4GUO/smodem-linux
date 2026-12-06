@@ -53,8 +53,12 @@ There are **two integration surfaces**:
 ### Quickstart
 
 ```sh
-make RADIO=0 demo          # builds and runs examples/loopback_demo.cpp
+make RADIO=0 demo          # in-process loopback: examples/loopback_demo.cpp
 # -> sent 6144 bits (768 bytes), decoded 768 bytes in 336 ms, DCD 0 -> PASS
+
+make RADIO=1 demo-radio    # over the air: examples/radio_demo.cpp  (see §4.15.1)
+# -> discovery: tx board 10.168.1.33, gateware 73.4, board id 0x06, 4 receivers
+# -> sent 6144 bits (768 bytes), decoded 768 bytes in 4530 ms, DCD 0 -> PASS
 ```
 
 ```cpp
@@ -78,7 +82,8 @@ The full, compile-checked source is `examples/loopback_demo.cpp` and is reproduc
 | `Modem` (blocking transmit, threaded receive, DCD, error codes) | yes | `smodem/block/modem.h` | the recommended surface |
 | `BlockModem` (streaming, multi-block bursts, reader thread) | yes | `smodem/block/block_modem.h` | for a service that owns the sample stream itself |
 | custom sample I/O (`set_io`) | yes | both headers | loopback in the tests; a non-Radioberry radio is possible |
-| Radioberry control (PTT, drive, gain, ADC rate) | yes | `smodem/radio.cpp` | only in `RADIO=1` builds |
+| Radioberry control (PTT, drive, gain, ADC rate, UDP port) | yes | `smodem/radio.cpp`, `radioberry/` | only in `RADIO=1` builds |
+| radio integration example | yes | `examples/radio_demo.cpp` | `make RADIO=1 demo-radio`, needs two boards |
 | CLI commands (`tx`, `rx`, `txrx`, `soak`, `txloop`, `freq`, `drive`, `gain`) | yes | `smodem/smodem.cpp` | bench/bring-up |
 | `smodemd` UNIX socket protocol | **no** | `MODEM-DLL-SOCKET-SPEC.md` | design only; there is no daemon, no socket code, and no client |
 
@@ -322,6 +327,8 @@ if (blk) use(blk->bytes, blk->profile);
 | variable | default | effect |
 |---|---|---|
 | `SMODEM_TX_IP`, `SMODEM_RX_IP`, `SMODEM_RADIO_IP` | `10.168.1.33`, `10.168.1.23` | Radioberry boards (radio build only) |
+| `SMODEM_RADIO_PORT` | `1024` | Radioberry daemon UDP port, both boards |
+| `SMODEM_TX_PORT`, `SMODEM_RX_PORT` | `SMODEM_RADIO_PORT` | per-board UDP port overrides |
 | `SMODEM_RADIO_FREQ` | `14e6` | dial frequency, Hz |
 | `SMODEM_RADIO_DRIVE` | `0x40` | transmit PA drive |
 | `SMODEM_RADIO_GAIN` | `0x60` | receive gain |
@@ -361,6 +368,46 @@ Do not wrap it in production.
 - The receiver expects the signal centred at the sub-carrier the rate plan chooses (1,800 Hz
   for an audio-band interface at 3 kHz; 0 for a direct SDR stream). Mismatches of tens of hertz
   are tracked; beyond ±37 Hz the carrier estimator aliases (§5).
+
+### 4.15.1 Radioberry UDP configuration
+
+The radio is HPSDR Protocol 1 over UDP.  Each board runs a daemon on the configured address
+and port; the modem opens a **connected** UDP socket per board (the kernel then filters replies
+from any other peer), sets a 4 MB receive buffer, and uses a 100 ms receive timeout so a
+blocked read can be cancelled.
+
+- **Port:** 1024 by default (`RB_DEFAULT_PORT` in `radioberry/radioberry.h`).  Set
+  `SMODEM_RADIO_PORT`, or `SMODEM_TX_PORT` / `SMODEM_RX_PORT` for one board each.
+- **Datagrams:** fixed at 1032 bytes: an 8-byte header and two 512-byte frames of 63 samples
+  each, i.e. 126 samples per packet, 8 bytes per complex sample (16-bit I and Q).
+- **ADC rate:** 48000, 96000, 192000 or 384000 only (`SMODEM_RADIO_RATE`, default 48000).
+  The modem's own rate is set from the bandwidth; the radio layer resamples between them.
+- **Discovery:** `rb_discover()` sends a single request and waits 500 ms; the example prints
+  the reply (board id, gateware version, number of receivers) before opening the modem.
+- **Half duplex:** transmitting means not receiving.  The example therefore needs two boards,
+  or a single board that is not itself the receiver.
+
+The example, `examples/radio_demo.cpp`:
+
+```sh
+SMODEM_TX_IP=10.168.1.33 SMODEM_RX_IP=10.168.1.23 SMODEM_RADIO_FREQ=14074000 \
+    make RADIO=1 demo-radio
+```
+
+```
+radio: tx 10.168.1.33:1024, rx 10.168.1.23:1024, rate 48000 Hz, dial 14000000 Hz
+protocol 1: 1032-byte datagrams, 126 samples per packet
+discovery: tx board 10.168.1.33, gateware 73.4, board id 0x06, 4 receivers
+sent 6144 bits (768 bytes), decoded 768 bytes in 4530 ms, DCD 0 -> PASS
+```
+
+`SMODEM_DEBUG=1` adds the radio layer's configuration line, the per-burst sample peak and the
+clip count — useful for setting the drive so peaks sit a few dB below full scale.
+
+`R-20` Do not exceed what the gateware can transmit: the transmit DUC plays at 48 kSa/s
+whatever the rate word says, so waveforms **wider than 24 kHz can be received but not
+transmitted** on this daemon (see `smodem/radio.h`).  Use a 96/192/384 kSa/s rate for receive
+and keep the transmit bandwidth at 24 kHz or less.
 
 ### 4.16 The complete example
 
@@ -499,6 +546,8 @@ An integration is correct when every line is true. Each maps to a rule or sectio
 - [ ] DCD used for presence/timers, not as a per-bit carrier detect. (`R-13`)
 - [ ] ARQ timers sized from `block_samples()/modem_rate()`. (`R-18`)
 - [ ] No assumption of AGC, and a slow AGC if the radio has one. (§4.15)
+- [ ] Radio: UDP port and ADC rate configured; transmit bandwidth within what the gateware can
+      play (≤ 24 kHz); two boards for a full link. (`R-20`, §4.15.1)
 - [ ] Carrier offset within ±37 Hz, or the link budget accounts for acquisition loss. (§5)
 
 ### 6.6 Document to code map
@@ -510,7 +559,9 @@ An integration is correct when every line is true. Each maps to a rule or sectio
 | mode tables, block sizes | `smodem/ctabs.cpp` (`iinfo`, `brate`, `symsz`) |
 | preamble, equaliser, demodulation | `smodem/appd_rx.cpp` |
 | front end and rate plan | `smodem/rx_preprocess.cpp`, `smodem/rate_plan.cpp` |
-| radio control | `smodem/radio.cpp` |
+| radio control | `smodem/radio.cpp`, `smodem/radio.h` |
+| radio library, protocol 1, ports | `radioberry/radioberry.h`, `radioberry/radioberry.c` |
+| runnable examples | `examples/loopback_demo.cpp`, `examples/radio_demo.cpp` |
 | socket protocol (design) | `MODEM-DLL-SOCKET-SPEC.md` |
 | measured performance, gaps | `PERFORMANCE.md`, `bench/` |
 | legacy, off-path code | `LEGACY.md` |

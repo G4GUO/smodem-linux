@@ -27,6 +27,9 @@
 // pointed at the other board:
 //
 //     SMODEM_RADIO_IP     board address        default 10.168.1.33
+//     SMODEM_RADIO_PORT   daemon UDP port      default 1024 (see radioberry.h)
+//     SMODEM_TX_PORT      tx board port        default SMODEM_RADIO_PORT
+//     SMODEM_RX_PORT      rx board port        default SMODEM_RADIO_PORT
 //     SMODEM_RADIO_RATE   radio sample rate    default 48000
 //     SMODEM_RADIO_FREQ   dial frequency, Hz   default 14000000
 //     SMODEM_RADIO_DRIVE  tx drive word 0..255 default 0x40 (64)

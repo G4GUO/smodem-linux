@@ -75,7 +75,7 @@ OBJS        := $(SRCS:$(SRCDIR)/%.cpp=$(OBJDIR)/%.o) \
 DEPS        := $(OBJS:.o=.d)
 
 # --- rules -----------------------------------------------------------------
-.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest profilechangetest sensetest tablecheck blocktable airtest demo
+.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest profilechangetest sensetest tablecheck blocktable airtest demo demo-radio
 
 all: $(BIN)
 
@@ -242,6 +242,14 @@ $(OBJDIR)/loopback_demo: examples/loopback_demo.cpp $(OBJS_NOMAIN) | $(OBJDIR)
 
 demo: $(OBJDIR)/loopback_demo
 	@./$(OBJDIR)/loopback_demo
+
+# The radio integration example: needs RADIO=1 and the boards (see examples/radio_demo.cpp).
+$(OBJDIR)/radio_demo: examples/radio_demo.cpp $(OBJS_NOMAIN) | $(OBJDIR)
+	@echo "  CXX     examples/radio_demo.cpp"
+	$(Q)$(CC) $(CXXFLAGS) examples/radio_demo.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+demo-radio: $(OBJDIR)/radio_demo
+	@./$(OBJDIR)/radio_demo
 
 sensetest: $(OBJDIR)/sensetest
 	@./$(OBJDIR)/sensetest
