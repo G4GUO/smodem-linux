@@ -1663,7 +1663,47 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 		pre_syms = 10 * m_L;
 		if (bestp + m_sps * pre_syms + 1 > len) return false;
 		std::vector<fcmplx> pre((size_t)pre_syms);
-		for (int i = 0; i < pre_syms; i++) pre[(size_t)i] = sym_at(i);
+		// Rake the preamble before reading it.  The Fixed section is known, and for a single
+		// super-frame the Count is zero by definition, so five blocks (160 chips) are known
+		// before the read: enough to estimate the channel, combine the delayed path
+		// coherently, and hand the joint correlation a signal with the echo added rather than
+		// fighting it.  The mode words are then read against all valid sequences from that
+		// aligned point, which is the same detector, just with several dB more margin.
+		int pL = eq_cir_len(m_bw);
+		if (pL > (m_L - 1) / 2) pL = (m_L - 1) / 2;
+		fcmplx pch[EQ_MAX_TAPS];
+		bool prake = false;
+		if (!(getenv("APPDRX_PRE_RAKE") && atoi(getenv("APPDRX_PRE_RAKE")) == 0) && pL >= 1) {
+			const int ntr = 5 * m_L;
+			if (bestp + m_sps * (ntr + pL) + 1 <= len) {
+				std::vector<fcmplx> fref((size_t)ntr);
+				for (int i = 0; i < m_L; i++)
+					fref[(size_t)i] = symbol_map_8psk[(dibit_walsh[3][i % 4] + fixedPN[i % 256]) % 8];
+				for (int b = 0; b < 4; b++)
+					for (int i = 0; i < m_L; i++) {
+						const int db = dibit_walsh[0][i % 4];
+						fref[(size_t)((b + 1) * m_L + i)] =
+						    symbol_map_8psk[(db + cntPN[(b * m_L + i) % 256]) % 8];
+					}
+				std::vector<fcmplx> fy((size_t)ntr);
+				for (int i = 0; i < ntr; i++) fy[(size_t)i] = sym_at(i);
+				float ps2 = 0;
+				if (eq_est_cir(fy.data(), fref.data(), ntr, pL, pch, &ps2))
+					prake = true;
+			}
+		}
+		if (getenv("APPDRX_DEBUG"))
+			fprintf(stderr, "appd_rx: preamble rake %d (%d taps)\n", (int)prake, pL);
+		for (int i = 0; i < pre_syms; i++) {
+			if (!prake) { pre[(size_t)i] = sym_at(i); continue; }
+			fcmplx acc = {0, 0};
+			for (int l = 0; l < pL; l++) {
+				const fcmplx u = sym_at(i + l);
+				acc.re += pch[l].re * u.re + pch[l].im * u.im;
+				acc.im += pch[l].re * u.im - pch[l].im * u.re;
+			}
+			pre[(size_t)i] = acc;
+		}
 		// Detect the sections through a channel estimate from the known Fixed section; the
 		// plain per-symbol reader is the fallback, and APPDRX_PRE_ML=0 forces it for
 		// comparison.
