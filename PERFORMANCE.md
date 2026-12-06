@@ -288,3 +288,30 @@ Our receiver decodes waveform 0 cleanly from about -3 dB in band, i.e. 2-3 dB be
 demodulator, and at the -6 dB requirement it loses roughly half the bursts in *preamble
 acquisition* (the uncoded mode words), not in the demodulator.  That is the gap to close, and
 it is an implementation gap, not a contradiction in the specification.
+
+### The same question on the poor channel
+
+The standard's poor channel gives waveform 0 five dB more SNR than AWGN (-1 dB instead of
+-6 dB).  Measured with a genie receiver on the standard's channel -- two independent Rayleigh
+paths with a 1 Hz (two-sigma) Doppler, 2 ms apart, true channel and true previous symbol known
+to the detector:
+
+| channel, mean in-band SNR | symbol error rate (4-ary, 32 chips) |
+|---|---|
+| AWGN, -6 dB (the requirement) | 7.2e-3 |
+| AWGN, -8 dB | 3.1e-2 |
+| poor, -1 dB (the requirement) | **6.3e-3** |
+| poor, 0 dB | 4.5e-3 |
+| poor, +2 dB | 1.9e-3 |
+| poor, +4 dB | 1.0e-3 |
+
+So the two requirements are consistent: the fade-averaged symbol error rate at the poor-channel
+requirement (6.3e-3) is the same as at the AWGN requirement (7.2e-3), which the ideal receiver
+converts to BER 0 in 180k bits.  The five dB allowance is exactly the fading penalty for this
+scheme, and no more -- which is why the poor channel is where an implementation loses first.
+
+The genie detector assumes perfect tracking and no interleaver loss; on 1 Hz fading the
+standard's long interleaver is what converts fade bursts into the independent errors this
+figure assumes.  Our receiver, with the rake and decision-directed tracking, decodes nine of
+ten bursts cleanly at the requirement, so the remaining margins are the ~2-3 dB demodulator gap
+and preamble acquisition.
