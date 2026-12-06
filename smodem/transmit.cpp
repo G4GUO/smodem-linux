@@ -243,7 +243,7 @@ void tx_config(MConfig cfg) {
 #ifdef __RADIO__
 	radioberry_set_radio_rate(plan.radio_rate);
 #endif
-	printf("SY %d (%d sps)\n", sr, sps);
+	if (getenv("SMODEM_DEBUG")) printf("SY %d (%d sps)\n", sr, sps);
 	chansim_sample_rate(sr);
 	phy_symbol_rate(sr);
 	// Table D-I's sub-carrier.  It centres the waveform in an audio-band interface

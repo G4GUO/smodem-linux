@@ -76,7 +76,7 @@ void create_fixed_diff_ref(fcmplx *in, fcmplx *out, int len) {
 void rx_stage_a_bw(int bw) {
     // Calculate from the BW the size of the Walsh symbols etc
 	m_sz = winpre[bw];
-	printf("BW %d SZ %d\n", bw,m_sz);
+	if (getenv("SMODEM_DEBUG")) printf("BW %d SZ %d\n", bw,m_sz);
 
 	for (int i = 0; i < 4; i++) {
 		create_fixed(m_fixed[i], m_sz, i);

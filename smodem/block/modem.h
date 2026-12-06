@@ -66,6 +66,11 @@ public:
 	bool dcd() const { return m_dcd_state.load(); }
 
 	size_t block_bits() const { return (size_t)m_block.block_bits(); }
+	// What the sample callbacks exchange: samples per second of the modem's own stream, and
+	// the samples in one configured block (for timers).  A set_io transport must deliver
+	// shaped, 16-bit I/Q at modem_rate().
+	int modem_rate() const { return m_block.modem_rate(); }
+	int block_samples() const { return m_block.block_samples(); }
 	int last_error() const { return m_last_error.load(); }
 	const char *error_text(int e) const;
 

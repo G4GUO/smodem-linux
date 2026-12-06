@@ -75,7 +75,7 @@ OBJS        := $(SRCS:$(SRCDIR)/%.cpp=$(OBJDIR)/%.o) \
 DEPS        := $(OBJS:.o=.d)
 
 # --- rules -----------------------------------------------------------------
-.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest profilechangetest sensetest tablecheck blocktable airtest
+.PHONY: all clean run help rstest rrctest fectest symtest walshtest sampletest bertest ratetest controltest eqtest blockloop consumetest blockservicetest streamtest largetest modematest profilechangetest sensetest tablecheck blocktable airtest demo
 
 all: $(BIN)
 
@@ -234,6 +234,14 @@ profilechangetest: $(OBJDIR)/profilechangetest
 $(OBJDIR)/sensetest: tests/sense_test.cpp $(OBJS_NOMAIN) | $(OBJDIR)
 	@echo "  CXX     tests/sense_test.cpp"
 	$(Q)$(CC) $(CXXFLAGS) tests/sense_test.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+# The integration example in examples/ (also embedded in INTEGRATION.md).
+$(OBJDIR)/loopback_demo: examples/loopback_demo.cpp $(OBJS_NOMAIN) | $(OBJDIR)
+	@echo "  CXX     examples/loopback_demo.cpp"
+	$(Q)$(CC) $(CXXFLAGS) examples/loopback_demo.cpp $(OBJS_NOMAIN) -o $@ $(LDLIBS)
+
+demo: $(OBJDIR)/loopback_demo
+	@./$(OBJDIR)/loopback_demo
 
 sensetest: $(OBJDIR)/sensetest
 	@./$(OBJDIR)/sensetest
