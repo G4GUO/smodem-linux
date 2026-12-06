@@ -265,3 +265,26 @@ What this says:
 
 Raw data: `bench/spec-matrix-3khz-2026-12-05.tsv` (required SNR) and
 `bench/spec-matrix-3khz-plus3db-2026-12-05.tsv`; `bench/spec_matrix.py` regenerates them.
+
+## Is the 3 kHz requirement achievable?
+
+Waveform 0 sits at the hardest point of Table D-LXIV: BER <= 1e-5 at -6 dB average in-band SNR
+on AWGN.  An ideal receiver for the standard's *own* scheme -- 4-ary Walsh modulation at 32
+chips, rate 1/2 K=7 convolutional coding, perfect timing and phase, no acquisition -- measures:
+
+| in-band SNR | ideal BER |
+|---|---|
+| -6 dB (requirement) | 0 in 180k bits |
+| -8 dB | 0 in 120k bits |
+| -9 dB | 3.3e-5 |
+| -10 dB | 3.2e-4 |
+| -11 dB | 4.3e-3 |
+| -12 dB | 2.6e-2 |
+
+So the requirement is achievable with about **2.5 dB of margin**: the ideal threshold for 1e-5
+is near -8.5 dB in band.  `bench/wn0_ideal.py` reproduces this.
+
+Our receiver decodes waveform 0 cleanly from about -3 dB in band, i.e. 2-3 dB behind the ideal
+demodulator, and at the -6 dB requirement it loses roughly half the bursts in *preamble
+acquisition* (the uncoded mode words), not in the demodulator.  That is the gap to close, and
+it is an implementation gap, not a contradiction in the specification.
