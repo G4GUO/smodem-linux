@@ -28,6 +28,10 @@ static int  m_sps = 2;   // samples per symbol in the supplied stream
 // Diagnostic: per-position EVM against the oracle symbols (APPDRX_ERRSTAT).
 static double g_evm_s[8];
 static long   g_evm_c[8];
+// Second-order statistics for an EVM with a best-fit complex gain removed: a constant scale
+// or phase offset is not a demodulation impairment, but it dominates the plain EVM and makes
+// it useless as a diagnosis.
+static double g_evm_zt_re[8], g_evm_zt_im[8], g_evm_tt[8], g_evm_zz[8];
 
 // Where the last decode started and where it ended, in samples of the supplied stream.
 // appd_rx_process_ex() reports these so a streaming caller can advance its buffer.
@@ -2532,6 +2536,10 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 					int b = u * 8 / U;
 					g_evm_s[b] += (dr * dr + di * di) / a;
 					g_evm_c[b]++;
+					g_evm_zt_re[b] += (double)z.re * truth.re + (double)z.im * truth.im;
+					g_evm_zt_im[b] += (double)z.im * truth.re - (double)z.re * truth.im;
+					g_evm_tt[b] += a;
+					g_evm_zz[b] += (double)z.re * z.re + (double)z.im * z.im;
 				}
 			}
 			int idx = nearest(z, map, mapn);
@@ -2626,7 +2634,21 @@ static bool appd_rx_process_impl(const fcmplx *s, int len, MConfig &cfg_out, int
 			fprintf(stderr, " %s%.1f%%", b ? " " : "",
 			        g_evm_c[b] ? 100.0 * sqrt(g_evm_s[b] / (double)g_evm_c[b]) : 0.0);
 		fprintf(stderr, "  (n=%ld)\n", g_evm_c[0]);
-		for (int b = 0; b < 8; b++) { g_evm_s[b] = 0; g_evm_c[b] = 0; }
+		fprintf(stderr, "appd_rx: EVM after a best-fit gain/phase:");
+		for (int b = 0; b < 8; b++) {
+			double e = 0;
+			if (g_evm_zz[b] > 0) {
+				const double zt2 = g_evm_zt_re[b] * g_evm_zt_re[b] + g_evm_zt_im[b] * g_evm_zt_im[b];
+				const double rem = g_evm_zz[b] - (g_evm_tt[b] > 0 ? zt2 / g_evm_tt[b] : 0);
+				e = rem > 0 ? 100.0 * sqrt(rem / g_evm_zz[b]) : 0;
+			}
+			fprintf(stderr, " %s%.1f%%", b ? " " : "", e);
+		}
+		fprintf(stderr, "\n");
+		for (int b = 0; b < 8; b++) {
+			g_evm_s[b] = 0; g_evm_c[b] = 0;
+			g_evm_zt_re[b] = g_evm_zt_im[b] = g_evm_tt[b] = g_evm_zz[b] = 0;
+		}
 	}
 	if (truncated) {
 		if (blocks_out == 0) return false;
